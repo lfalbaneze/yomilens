@@ -7,7 +7,9 @@ $shortcutPath = Join-Path $projectRoot $name
 if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'Execute criar-atalhos.ps1 primeiro.' }
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-if ($shortcut.TargetPath -ne (Join-Path $projectRoot '.venv\Scripts\pythonw.exe')) { throw 'Interpretador incorreto.' }
+if ($shortcut.TargetPath -ne (Join-Path $PSHOME 'powershell.exe')) { throw 'Launcher incorreto.' }
+$expectedArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $projectRoot 'start.ps1') + '" -Atalho' + $(if ($Demo) { ' -Demo' } else { '' })
+if ($shortcut.Arguments -ne $expectedArgs) { throw 'Argumentos incorretos.' }
 if ($shortcut.WorkingDirectory -ne $projectRoot) { throw 'Pasta inicial incorreta.' }
 if ($shortcut.IconLocation -ne ((Join-Path $projectRoot 'assets\yomilens.ico') + ',0')) { throw 'Icone incorreto.' }
 $started = Start-Process -FilePath $shortcutPath -WindowStyle Normal -PassThru
@@ -15,8 +17,16 @@ $ownedIds = @($started.Id)
 try {
     $deadline = (Get-Date).AddSeconds(15)
     do {
-        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($started.Id)")
-        $ownedIds = @($started.Id) + @($children | ForEach-Object { $_.ProcessId })
+        $pendingIds = @($started.Id)
+        $ownedIds = @($started.Id)
+        while ($pendingIds.Count) {
+            $children = @(foreach ($parentId in $pendingIds) {
+                Get-CimInstance Win32_Process -Filter "ParentProcessId=$parentId" |
+                    Where-Object { $_.Name -in @('powershell.exe', 'pythonw.exe') }
+            })
+            $pendingIds = @($children | ForEach-Object { $_.ProcessId })
+            $ownedIds += $pendingIds
+        }
         $window = Get-Process -Id $ownedIds -ErrorAction SilentlyContinue |
             Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like 'YomiLens*' } |
             Select-Object -First 1

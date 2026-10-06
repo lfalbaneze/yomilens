@@ -4,6 +4,8 @@ Esta documentação se refere à entrada `python -m gamelens`: uma região com c
 
 ## Sexta etapa: Ollama local, TranslateGemma 4B e avaliação real
 
+**Início com dois cliques:** os atalhos principal e demo foram atualizados na pasta e na área de trabalho. O principal executa `start.ps1 -Atalho` em PowerShell oculto, inicia/reutiliza Ollama somente quando o provedor selecionado é local e abre a interface com `pythonw`. Não baixa modelo nem faz chamada de tradução. `windows_shortcut.ps1` e `-Demo` passaram abrindo/fechando somente processos do teste; o Ollama existente permaneceu disponível. A regressão completa continuou com **122 testes aprovados**. O teste nativo usou serviço já em execução, sem ensaiar um início frio ou falha de instalação.
+
 O código existente foi inspecionado antes das alterações. Captura, OCR, overlay, worker, tracker, cache e proteção contra respostas antigas foram reaproveitados. Não há múltiplas regiões, tela inteira, fallback pago nem mudança automática de modelo. Configurações antigas preservam modelo/tarifas/teto OpenAI, mas arquivos sem provedor explícito agora usam o padrão local. A origem local é manual, inicialmente japonês; o destino é `pt-BR`.
 
 ### Validado automaticamente, com transportes controlados

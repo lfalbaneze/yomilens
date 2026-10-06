@@ -10,7 +10,7 @@ Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: ja
 
 Nesta máquina, há atalhos com ícone próprio na área de trabalho e nesta pasta:
 
-- **YomiLens**: abre o aplicativo diretamente, sem janela de terminal.
+- **YomiLens**: inicia/reutiliza o Ollama local e abre o aplicativo, sem janela de terminal. Se você escolheu OpenAI nas configurações, não inicia Ollama.
 - **YomiLens - Teste japones**: abre a janela de teste, agora com um seletor de vários idiomas.
 
 Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois de baixar o projeto ou mover a pasta (após preparar o ambiente):
@@ -19,7 +19,7 @@ Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois 
 powershell -ExecutionPolicy Bypass -File .\criar-atalhos.ps1
 ```
 
-Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. Inicie o Ollama antes de usar a tradução local. Somente a opção OpenAI usa `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão.
+Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. O atalho principal inicia o serviço local automaticamente, sem baixar modelos nem fazer pedidos de tradução. `start.ps1` também inicia o serviço no modo local; o demo não inicia Ollama. Somente a opção OpenAI usa `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão.
 
 Verificação nativa dos atalhos (abre e fecha apenas as janelas iniciadas pelo próprio teste):
 
