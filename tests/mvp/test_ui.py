@@ -108,7 +108,8 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(SettingsDialog,'exec',save)
     window.configure()
-    assert window.options == MVPOptions(750,80,False,'test-model',500)
+    saved_options = MVPOptions(750,80,False,'test-model',500, price_model='test-model', input_price=0, cached_input_price=0, output_price=0)
+    assert window.options == saved_options
     assert 'Tradução OFF' in window.translation_label.text()
     assert window.session.interval == .75
     assert window.table.rowCount() == 1 and len(window.preview.detections) == 1
@@ -121,7 +122,7 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
         return QDialog.DialogCode.Rejected
     monkeypatch.setattr(SettingsDialog,'exec',cancel)
     window.configure()
-    assert window.options == MVPOptions(750,80,False,'test-model',500) and path.read_text() == saved
+    assert window.options == saved_options and path.read_text() == saved
     window.apply_options(MVPOptions())
     assert window.table.rowCount() == 2 and len(window.preview.detections) == 2
     window.close()

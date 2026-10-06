@@ -123,7 +123,7 @@ def test_repeated_phrase_and_duplicates_use_one_request_then_cache(session, capl
     assert session.blocks[0].status == 'Cache'
     assert session.blocks[0].id not in old_ids and len(session.provider.calls) == 1
     assert 'CACHE_HIT' in caplog.text
-    session.configure(replace(session.options,model='other-model'))
+    session.configure(replace(session.options,model='other-model',price_model='other-model'))
     dispatch(session,1.9)
     spin(lambda: session.blocks[0].status == 'Traduzido')
     assert len(session.provider.calls) == 2

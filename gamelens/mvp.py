@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass
 import json
 import logging
+import math
 from pathlib import Path
 import threading
 import time
@@ -23,6 +24,11 @@ class MVPOptions:
     stable_ms: int = 400
     ocr_language: str = 'japan'
     overlay_enabled: bool = True
+    budget_usd: float = 1.0
+    price_model: str = 'gpt-4.1-mini'
+    input_price: float = .40
+    cached_input_price: float = .10
+    output_price: float = 1.60
 
     @property
     def source(self):
@@ -56,6 +62,15 @@ class MVPOptions:
             raise ValueError('Escolha um idioma/grupo OCR disponível.')
         if type(self.overlay_enabled) is not bool:
             raise ValueError('Sobreposição deve ser ON ou OFF.')
+        if type(self.budget_usd) not in (int, float) or not math.isfinite(self.budget_usd) or not 0 <= self.budget_usd <= 10000:
+            raise ValueError('Limite em USD precisa estar entre 0 e 10000. Zero bloqueia a API.')
+        if not isinstance(self.price_model, str) or len(self.price_model) > 200:
+            raise ValueError('Identificador do modelo das tarifas inválido.')
+        for rate in (self.input_price, self.cached_input_price, self.output_price):
+            if type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 10000:
+                raise ValueError('Tarifas precisam estar entre 0 e 10000 USD por milhão de tokens.')
+        if self.cached_input_price > self.input_price:
+            raise ValueError('A tarifa de entrada em cache não pode exceder a entrada normal.')
         return self
 
     @classmethod

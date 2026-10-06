@@ -2,6 +2,18 @@
 
 Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue e tradução OpenAI opcional por bloco, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`.
 
+## Quinta etapa: tokens, custo estimado e limite local
+
+**Validado automaticamente, sem API real:** `python -m pytest -q --tb=short tests` passou **107 testes**. Os novos cenários verificam cálculo em USD com tokens recebidos e desconto de entrada em cache, proteção antes de cada tentativa HTTP, jogo/teste compartilhando o teto, limite zero, uma resposta em voo ultrapassando o teto e bloqueando as seguintes, aumento explícito do teto e preservação dos contadores em Pause/Stop/OFF/troca de modelo/recriação do provedor. Respostas canceladas/antigas são contabilizadas com o modelo e as tarifas originais. Cache local segue funcionando mesmo após dezesseis caixas sem tradução, com API bloqueada.
+
+Timeout, rede/5xx, JSON inválido e usage ausente/parcial marcam consumo incompleto e bloqueiam novos pedidos/retentativas nesta abertura. Rejeições estruturadas 429 não inventam tokens; suas retentativas permitidas são contadas individualmente e param se o teto for reduzido. Modelo desconhecido exige tarifas manuais correspondentes; trocar de modelo não reutiliza silenciosamente tarifas anteriores. Limites/tarifas inválidos, negativos, NaN/infinito e booleanos são recusados. Um teste com OCR/captura controlados confirmou atualizações, reutilização OCR, coordenadas de origem negativa e interface responsiva após atingir o limite.
+
+`pip check`, `compileall` e `git diff --check` passaram, sem novas dependências. `ui-preview.png` e `settings-preview.png` foram geradas pela própria janela Qt (sem captura do desktop) e conferidas visualmente. As tarifas Standard iniciais de gpt-4.1-mini/snapshot foram conferidas na [OpenAI Docs](https://developers.openai.com/api/docs/models/gpt-4.1-mini) em 06/10/2026: entrada/cache/saída US$ 0,40/0,10/1,60 por milhão. Nenhum modelo foi substituído.
+
+**Validado com a API real:** nada nesta execução. Nenhuma chamada real foi feita e nenhuma credencial foi consultada/impressa pelo agente. Transportes controlados são exclusivamente testes, sem resultados fictícios no aplicativo.
+
+**Ainda depende de teste manual no Windows:** conferir contagens/custo estimado com usage de respostas reais e com o painel de consumo da conta; acionar o teto durante uma sessão real de jogo. Uma chamada em voo pode ultrapassar o teto; os contadores são apenas desta abertura e zeram ao fechar. Tarifas manuais, câmbio/impostos, outros programas e consumo anterior da conta não são conferidos automaticamente. Não se trata de um limite rígido na fatura. O roteiro de overlay/captura/cliques da quarta etapa continua aplicável; não foi repetido nesta etapa porque o código de captura/overlay não mudou.
+
 ## Quarta etapa: diagnóstico e teste explícito da tradução
 
 O código atual foi inspecionado antes da alteração. O botão **Testar tradução** passa pelo mesmo `TranslationSession.run` e `OpenAIProvider.translate` das frases do jogo, com o provedor/modelo configurados. Não há chamada ao abrir o app, nem mudanças automáticas de modelo. Diagnóstico de chave usa somente presença da variável; não afirma autenticação antes de uma resposta válida. A frase de teste não modifica os blocos/overlay/cache do jogo.

@@ -9,6 +9,7 @@ import uuid
 from PySide6.QtCore import QObject, Signal, QTimer
 from .core import Tracker, TranslationCache, Job
 from .translator import OpenAIProvider, TranslationError, TranslationResult, validate_response
+from .usage import UsageBudget
 
 
 logger = logging.getLogger('gamelens.mvp')
@@ -34,7 +35,10 @@ class TranslationSession(QObject):
     def __init__(self, options, provider=None, parent=None, clock=time.monotonic):
         super().__init__(parent)
         self.options = options
-        self.provider = provider or OpenAIProvider()
+        self.budget = UsageBudget(options, self.changed.emit)
+        self.provider = provider or OpenAIProvider(self.budget)
+        if isinstance(self.provider, OpenAIProvider):
+            self.provider.budget = self.budget
         self.clock = clock
         self.tracker = Tracker(stable=options.stable_ms/1000, maximum=1.5)
         self.cache = TranslationCache()
@@ -63,6 +67,17 @@ class TranslationSession(QObject):
         return 'OPENAI_API_KEY' in os.environ
 
     def submit(self, batch):
+        reason = self.budget.reason(batch.options)
+        if reason:
+            self.last_attempt = reason
+            if batch.diagnostic:
+                self.test_result['state'] = reason
+            for job in batch.jobs:
+                if self.tracker.current(job):
+                    block = self.tracker.blocks[job.block]
+                    block.pending, block.status = 0, 'API bloqueada'
+            self.changed.emit()
+            return False
         self.active_batch = batch
         self.last_attempt = f'Em andamento ({"teste" if batch.diagnostic else "jogo"}) • modelo: {batch.options.model}'
         self.inbox.put_nowait(batch)
@@ -70,6 +85,7 @@ class TranslationSession(QObject):
             self.thread = threading.Thread(target=self.run, daemon=True, name='traducao-api')
             self.thread.start()
         self.changed.emit()
+        return True
 
     def test_translation(self):
         if self.shutdown.is_set() or self.active_batch is not None:
@@ -77,8 +93,7 @@ class TranslationSession(QObject):
         self.test_result = {'state': 'Em andamento', 'translation': '', 'model': self.options.model, 'elapsed': None, 'usage': {}}
         job = Job(uuid.uuid4().hex, uuid.uuid4().hex, 0, TEST_PHRASE, (), 'test')
         batch = TranslationBatch((job,), (job,), {}, self.options, self.provider, threading.Event(), diagnostic=True)
-        self.submit(batch)
-        return True
+        return self.submit(batch)
 
     @property
     def notice(self):
@@ -86,7 +101,7 @@ class TranslationSession(QObject):
             return 'Tradução OFF — captura e OCR continuam funcionando.'
         if not os.environ.get('OPENAI_API_KEY', '').strip():
             return MISSING_KEY
-        return self.warning or 'Tradução ON — idioma automático → português brasileiro. Somente texto é enviado à OpenAI.'
+        return self.budget.reason(self.options) or self.warning or 'Tradução ON — idioma automático → português brasileiro. Somente texto é enviado à OpenAI.'
 
     def invalidate(self):
         self.tracker.session = uuid.uuid4().hex
@@ -117,12 +132,13 @@ class TranslationSession(QObject):
         reset = (options.model, options.translation_enabled, options.ocr_language) != (self.options.model, self.options.translation_enabled, self.options.ocr_language)
         model_changed = (options.model, options.ocr_language) != (self.options.model, self.options.ocr_language)
         self.options = options
+        self.budget.configure(options)
         self.tracker.stable = options.stable_ms/1000
         if reset:
             self.invalidate()
             self.warning = ''
             if isinstance(self.provider, OpenAIProvider) and self.provider.disabled:
-                self.provider = OpenAIProvider()
+                self.provider = OpenAIProvider(self.budget)
             if model_changed:
                 for block in self.blocks:
                     block.translation, block.status = '', 'Detectado'
@@ -152,7 +168,8 @@ class TranslationSession(QObject):
         if self.active_batch is not None:
             self.changed.emit()
             return
-        jobs = self.tracker.jobs(now=self.clock())
+        # Com a API bloqueada, percorre todos os blocos para ainda servir o cache local.
+        jobs = self.tracker.jobs(now=self.clock(), limit=len(self.blocks) if self.budget.reason(self.options) else 16)
         missing, keys, unique = [], {}, {}
         for job in jobs:
             key = self.cache.key(job, self.options)

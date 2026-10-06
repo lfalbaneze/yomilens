@@ -51,7 +51,7 @@ def test_button_uses_same_provider_and_model_no_autocall_or_repeated_clicks(monk
         return response(req, {'input_tokens': 120, 'output_tokens': 14, 'total_tokens': 134})
     monkeypatch.setattr('gamelens.translator.request.urlopen', urlopen)
     path = tmp_path/'settings.json'
-    MVPOptions(model='configured-test-model', translation_enabled=False).save(path)
+    MVPOptions(model='configured-test-model', price_model='configured-test-model', translation_enabled=False).save(path)
     window = MVPWindow(settings_path=path)
     provider = window.translation.provider
     try:
