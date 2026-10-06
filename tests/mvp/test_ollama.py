@@ -16,7 +16,7 @@ from gamelens.translator import OpenAIProvider, TranslationError
 from tests.mvp.test_diagnostics import app, spin
 
 
-INFO = {'model_info': {'general.architecture': 'gemma3'}, 'details': {'family': 'gemma3'}}
+INFO = {'model_info': {'general.architecture': 'qwen3'}, 'details': {'family': 'qwen3'}}
 
 
 def reply(text='TESTE: Olá, viajante.'):
@@ -74,7 +74,8 @@ def test_exact_single_message_prompt_loopback_no_proxy_no_key_json_schema_or_clo
     assert all(not getattr(handler, 'proxies', {}) for handler in provider.opener.handlers)
     assert requests[0][1] == {'model': OLLAMA_MODEL}
     for _, payload in requests[1:]:
-        assert payload['model'] == OLLAMA_MODEL and payload['stream'] is False
+        assert payload['model'] == OLLAMA_MODEL == 'qwen3:8b' and payload['stream'] is False
+        assert payload['think'] is False  # Pedido nativo Ollama; não enviar raciocínio ao overlay.
         assert len(payload['messages']) == 1 and payload['messages'][0]['role'] == 'user'
         assert payload['messages'][0]['content'].startswith('You are a professional Japanese (ja) to Portuguese (pt-BR) translator.')
         assert '\n\n\n' in payload['messages'][0]['content']
@@ -227,3 +228,31 @@ def test_local_test_button_uses_japanese_even_with_other_source_and_ocr_runs_dur
         window.close()
         worker.thread.join(2)
         window.translation.thread.join(2)
+
+def test_explicit_local_model_selection_uses_same_provider_and_separate_cache(monkeypatch, tmp_path):
+    forbid_paid_and_key_read(monkeypatch)
+    options = MVPOptions(ollama_model='translategemma:4b')
+    options.save(tmp_path/'settings.json')
+    assert MVPOptions.load(tmp_path/'settings.json') == options
+    assert TranslationCache.key(job(), options) != TranslationCache.key(job(), MVPOptions())
+    with pytest.raises(ValueError):
+        replace(options, ollama_model='qwen3:8b-cloud').validate()
+    dialog = SettingsDialog(options)
+    assert dialog.local_model.currentData() == 'translategemma:4b'
+    dialog.restore_defaults()
+    assert dialog.local_model.currentData() == 'qwen3:8b'
+    assert dialog.options() == MVPOptions()
+    dialog.close()
+    provider, payloads = OllamaProvider(), []
+    def post(endpoint, payload):
+        payloads.append(payload)
+        if endpoint == '/api/show':
+            return INFO
+        data = reply('TESTE: modelo anterior')
+        data['model'] = payload['model']
+        return data
+    monkeypatch.setattr(provider, 'post', post)
+    result = provider.translate((job(),), options, threading.Event(), lambda: True)
+    assert result['a'] == 'TESTE: modelo anterior'
+    assert all(payload['model'] == options.translation_model for payload in payloads)
+    assert payloads[-1]['think'] is False

@@ -1,6 +1,41 @@
 ﻿# Validação do MVP — 6 de outubro de 2026
 
-Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue, tradução Ollama local por padrão e OpenAI como opção paga explícita, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`. As etapas abaixo preservam o histórico; o comportamento atual está na sexta etapa.
+Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue, tradução Ollama local por padrão e OpenAI como opção paga explícita, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`. As etapas abaixo preservam o histórico; o comportamento atual está na sétima etapa.
+
+## Sétima etapa: modelo abaixo de 6 GB — Qwen3 8B
+
+Esta etapa atende ao pedido de um modelo perto de 6 GB **de download**: padrão local Qwen3 8B, Q4_K_M, **5.225.388.164 bytes (5,2 GB)**. Digest `500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41`. “8B” é quantidade de parâmetros; não foi imposto um limite rígido de RAM/VRAM. O projeto está em `C:\Users\user\Desktop\YomiLens`; serviço e atalhos foram retomados nesse caminho.
+
+A seleção salva foi ajustada para Ollama/Qwen3, preservando os outros ajustes. **Configurações → Modelo local** oferece Qwen3 8B ou retorno manual ao TranslateGemma 4B, sem download/fallback automático. Cache separa modelos e mudanças invalidam respostas em voo. A instrução de tradução foi preservada na comparação; o pedido usa `think: false`. O mesmo worker/provedor atende jogo e botão de teste, somente em **127.0.0.1:11434**, recusando cloud/redirecionamentos. OpenAI continua explícita e paga; nenhuma chamada OpenAI real ou consulta/impressão de credenciais nesta etapa.
+
+**Automatizado:** 124 testes passaram, incluindo modelo explicitamente selecionado no provedor controlado, persistência, cache e cloud recusado. A verificação final passou em 4,08 s, sem aviso de cache; `pip check` e `compileall` também passaram. **Real:** `windows_smoke --local --monitor 2` passou com Qwen3/MSS/PaddleOCR/Qt, coordenadas negativas, OCR estático reaproveitado, troca/remoção, letra por letra, menus, cache e Pause/Start/Stop. Lotes finais observados: 5.405,00 ms e 1.364,14 ms. Botão real na interface: saudação em **6.610,73 ms**, sem chamada paga. Prévias das próprias janelas foram conferidas, sem captura de outras janelas. Os dois atalhos passaram novamente, abrindo/fechando apenas seus processos de teste.
+
+**Memória/desempenho:** Ollama 0.35.1, RTX 4060 Ti com 8188 MiB. A GPU estava com **6726 MiB já ocupados**; `/api/ps` informou Qwen/contexto 4096 com tamanho residente estimado **5.961.385.245 bytes**, apenas **116.391.936 bytes em VRAM**, predominantemente na CPU. Outros programas não foram encerrados para favorecer o ensaio. Esses tempos não representam GPU livre.
+
+| Original | Saída real Qwen3 | Tempo |
+|---|---|---|
+| こんにちは、旅人。村へようこそ。 | Olá, viajante. Bem-vindo à aldeia. | 16587,47 ms |
+| この剣は百ゴールドです。 | Esta espada custa cem golde. | 4238,46 ms |
+| セーブ | Salvar | 1069,96 ms |
+| ロード | Carregar | 1272,73 ms |
+| ゲームを終了しますか？ | Você deseja encerrar o jogo? | 3860,21 ms |
+| 私はメダロットが大好きです。 | Eu adoro o Medarot. | 4227,69 ms |
+
+“Carregar” substituiu o “Rota” anterior, e o nome deixou de misturar caracteres japoneses. Entretanto, “golde” segue incorreto; não se declara superioridade geral ou qualidade certificada. A primeira chamada de referência inclui recarga; as outras ficaram entre 1,07 e 4,24 segundos na condição medida.
+
+**Correção da transcrição das fotos:** a leitura inicial confundiu `なさそうだし・・・` com `なきそうだし・・・`. A afirmação anterior de que a foto dizia “parece que vai chorar” foi retirada. Agora o roteiro usa a transcrição corrigida e os trechos das duas fotos combinados manualmente; isso não confirma que o OCR reconheceu a fala completa assim.
+
+| Entrada corrigida | Qwen3 8B | TranslateGemma 4B |
+|---|---|---|
+| なさそうだし・・・ | Não parece ser o caso... (3730,75 ms) | Parece que não está muito bom... (31648,45 ms) |
+| とくに わるいところは | Especialmente o lugar ruim (3883,38 ms) | Especificamente, os pontos negativos são: (1781,04 ms) |
+| とくに わるいところは<br>なさそうだし・・・ | Não parece ter nenhum ponto ruim... (4388,33 ms) | Parece que não há nada de errado, na verdade... (2387,22 ms) |
+
+As falas completas ficaram mais coerentes nos dois modelos. Os dados foram obtidos com texto digitado; a resposta “É um nome próprio.”, as caixas e o OCR do jogo continuam sem reprodução exata. Roteiro: `python -m tests.mvp.local_evaluation --photo-cases --model qwen3:8b` (ou `--model translategemma:4b`), sem mudar a configuração salva.
+
+**Pendentes:** repetir com GPU livre e com Medabots/OBS, validar leitura/agrupamento reais, nomes/fontes pixeladas, cliques físicos e transmissão. O modelo novo não garante corrigir OCR errado. Overlay sobre a prévia não é incorporado automaticamente à cena OBS.
+
+Fontes oficiais conferidas: [Qwen3 8B](https://ollama.com/library/qwen3:8b), [thinking na API](https://docs.ollama.com/capabilities/thinking), [licença Apache 2.0 incluída](https://ollama.com/library/qwen3:8b/blobs/d18a5cc71b84). Nenhum peso foi incluído no Git.
 
 ## Ajuste após a foto do jogo: fonte do overlay
 
@@ -8,17 +43,9 @@ A fonte local do overlay estava limitada a 24 pixels mesmo quando a caixa do di�
 
 Configuração salva: japonês/Ollama e confiança mínima **0%**. Os últimos oito pedidos locais tinham **9–15 blocos**, compatível com seleção ampla ou OCR fragmentado/ruidoso; não foi comprovada uma causa única. O jogo foi fechado e não havia mais a linha original/tradução da tabela para reproduzir a falha da foto. Não se declara OCR, tradução nem posicionamento desse caso corrigidos. O README orienta selecionar apenas a caixa de diálogo, experimentar 60% no filtro existente e comparar o original reconhecido. Configurações, modelo e provedor do usuário não foram alterados.
 
-### Segunda foto: erro de sentido confirmado no modelo 4B
+### Segunda foto: transcrição inicial corrigida
 
-A segunda foto mostrou “É um nome próprio.” sobre parte do diálogo; a primeira linha japonesa continuava exposta. Sem o texto efetivamente reconhecido, não foi reproduzida essa resposta exata nem confirmada a causa de cada caixa. Porém, um ensaio real separado, com trechos transcritos manualmente e **sem passar pelo OCR**, confirmou falhas de tradução do próprio modelo atual:
-
-| Entrada explícita no provedor local | Saída real 4B | Tempo |
-|---|---|---|
-| `なきそうだし・・・` (primeira foto, transcrição manual) | Parece que não haverá... | 325,43 ms |
-| `とくに わるいところは` (primeira linha visível da segunda foto, incompleta) | Especificamente, o que é que me incomoda? | 202,43 ms |
-| `とくに わるいところは` + quebra de linha + `ないんだけどね。` (**exemplo sintético**, não é transcrição completa do jogo) | Não há, na verdade, nada de errado. | 184,31 ms |
-
-O primeiro resultado perde o sentido de “parece que vai chorar”; ele demonstra que aumentar fonte ou filtrar confiança não garante resolver qualidade. O exemplo sintético sugere benefício de uma fala completa, mas não certifica o agrupamento nem a tradução do jogo. Prompt, modelo, temperatura e idioma não foram alterados. Nenhuma API OpenAI foi usada. A avaliação ficou reproduzível com `python -m tests.mvp.local_evaluation --photo-cases`; as seis frases originais continuam como ensaio padrão. Um modelo maior ainda precisa de avaliação explícita antes de qualquer substituição.
+O ensaio inicial usou `なきそうだし・・・`, digitado a partir de uma leitura manual equivocada. Sua saída não comprova o sentido da fala real; a interpretação “vai chorar” foi retirada. A transcrição foi corrigida para `なさそうだし・・・` e a comparação está na sétima etapa. A resposta “É um nome próprio.” continua sem reprodução do texto reconhecido pelo OCR.
 
 ## Sexta etapa: Ollama local, TranslateGemma 4B e avaliação real
 

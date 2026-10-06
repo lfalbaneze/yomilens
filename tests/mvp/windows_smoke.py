@@ -25,7 +25,7 @@ def main():
     parser.add_argument('--select',action='store_true',help='Testar arrasto real do seletor, movendo/restaurando o cursor brevemente.')
     providers = parser.add_mutually_exclusive_group()
     providers.add_argument('--translate',action='store_true',help='Usar a OpenAI real; exige OPENAI_API_KEY e consome API.')
-    providers.add_argument('--local',action='store_true',help='Usar Ollama/TranslateGemma reais, sem chave nem API paga.')
+    providers.add_argument('--local',action='store_true',help='Usar Ollama/modelo local reais, sem chave nem API paga.')
     args = parser.parse_args()
     if args.translate and not os.environ.get('OPENAI_API_KEY','').strip():
         parser.error('--translate exige OPENAI_API_KEY. Nenhuma tradução simulada será usada.')

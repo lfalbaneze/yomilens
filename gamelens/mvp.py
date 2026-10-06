@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 from .core import Rect
 from .ocr import LocalOCR, OCR_LANGUAGES
-from .ollama_translation import OLLAMA_MODEL, SOURCE_LANGUAGES
+from .ollama_translation import OLLAMA_MODEL, LOCAL_MODELS, SOURCE_LANGUAGES
 
 
 logger = logging.getLogger('gamelens.mvp')
@@ -32,6 +32,7 @@ class MVPOptions:
     output_price: float = 1.60
     translation_backend: str = 'ollama'
     source_language: str = 'ja'
+    ollama_model: str = OLLAMA_MODEL
 
     @property
     def source(self):
@@ -47,7 +48,7 @@ class MVPOptions:
 
     @property
     def translation_model(self):
-        return OLLAMA_MODEL if self.provider == 'ollama' else self.model
+        return self.ollama_model if self.provider == 'ollama' else self.model
 
     @property
     def glossary(self):
@@ -80,6 +81,8 @@ class MVPOptions:
             raise ValueError('A tarifa de entrada em cache não pode exceder a entrada normal.')
         if self.translation_backend not in ('ollama', 'openai'):
             raise ValueError('Escolha Ollama local ou OpenAI explicitamente.')
+        if self.ollama_model not in LOCAL_MODELS:
+            raise ValueError('Escolha um modelo local disponível; não há fallback automático.')
         if self.source_language not in SOURCE_LANGUAGES:
             raise ValueError('Escolha um idioma de origem local disponível; não há detecção automática.')
         return self

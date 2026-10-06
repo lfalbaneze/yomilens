@@ -2,7 +2,7 @@
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
-Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR → sobreposição nas caixas originais**. O padrão é **Ollama local com `translategemma:4b`**, sem chave ou cobrança de API. OpenAI permanece uma opção paga explícita. Uma falha local **nunca aciona OpenAI automaticamente**. O painel mostra original, tradução, confiança, coordenadas, ID e status.
+Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR → sobreposição nas caixas originais**. O padrão é **Ollama local com `qwen3:8b` (download de 5,2 GB)**, sem chave ou cobrança de API. OpenAI permanece uma opção paga explícita. Uma falha local **nunca aciona OpenAI automaticamente**. O painel mostra original, tradução, confiança, coordenadas, ID e status.
 
 Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: japonês; chinês/japonês/inglês; latinos (inglês, espanhol, francês, alemão, português etc.); coreano; russo/ucraniano; outros cirílicos; árabe/persa/urdu; hindi/nepalês; tailandês; grego; tâmil; telugu; georgiano. **A seleção do modelo OCR é manual**. No Ollama, selecione também **Idioma de origem local**: não há detecção automática implementada. Japonês → português brasileiro foi exercitado com o modelo real; outros pares ainda precisam de validação. OpenAI continua pedindo identificação da origem por bloco. A cobertura depende dos modelos oficiais instalados e não garante literalmente qualquer idioma, fonte ou texto misto. Consulte a [cobertura multilíngue oficial do PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
 
@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\tests\mvp\windows_shortcut.ps1 -Demo
 Requisitos para OCR + Ollama: Windows 10 **22H2+** ou Windows 11, Python **3.12 x64**, desktop desbloqueado/interativo. O reconhecimento usa CPU; não precisa de CUDA. A tradução local usa os recursos disponíveis de CPU/GPU; o desempenho medido em uma RTX 4060 Ti não representa computadores sem GPU. Veja os [requisitos oficiais do Ollama no Windows](https://docs.ollama.com/windows).
 
 ```powershell
-Set-Location 'C:\Users\user\Desktop\OCR'
+Set-Location 'C:\Users\user\Desktop\YomiLens'
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip check
@@ -46,12 +46,12 @@ O ambiente `.venv` e os modelos OCR já foram preparados nesta máquina. Alterna
 ## Tradução local sem API paga
 
 1. Instale o [Ollama oficial para Windows](https://ollama.com/download/windows). Reabra o PowerShell se `ollama` não estiver no PATH.
-2. Inicie o serviço local e baixe o modelo (cerca de **3,3 GB**):
+2. Inicie o serviço local e baixe o modelo (cerca de **5,2 GB**):
 
 ```powershell
-Set-Location 'C:\Users\user\Desktop\OCR'
+Set-Location 'C:\Users\user\Desktop\YomiLens'
 powershell -ExecutionPolicy Bypass -File .\iniciar-ollama-local.ps1
-ollama pull translategemma:4b
+ollama pull qwen3:8b
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
@@ -61,11 +61,13 @@ Nesta máquina, o runtime portátil e o modelo já foram baixados em `.local-oll
 
 O cliente usa exclusivamente **`http://127.0.0.1:11434`**, sem proxies, redirecionamentos ou destinos configuráveis. O script inicia com `OLLAMA_HOST=127.0.0.1:11434` e `OLLAMA_NO_CLOUD=1`, sem abrir firewall, e recusa um serviço já exposto fora do loopback. O provedor confirma metadados de pesos locais e recusa modelos cloud. Consulte a [configuração oficial do serviço local](https://docs.ollama.com/faq). Ollama ausente, modelo ausente, timeout e respostas inválidas aparecem no diagnóstico; o OCR continua funcionando.
 
-O formato segue o [prompt oficial do TranslateGemma no Ollama](https://ollama.com/library/translategemma:4b): **uma mensagem de usuário por texto**, nomes e códigos de origem/destino, duas linhas vazias antes do texto. Não há prompt de sistema, histórico nem schema JSON enviado ao modelo local. O modelo permanece `translategemma:4b`; não é substituído para contornar erros. Tokens retornados pelo Ollama são contagem de processamento local, **sem cobrança de API**; ainda há uso de memória, energia e CPU/GPU.
+Após o pedido de um modelo abaixo de 6 GB, o padrão passou a [Qwen3 8B](https://ollama.com/library/qwen3:8b), **5,2 GB de download**, com [`think: false`](https://docs.ollama.com/capabilities/thinking) para tradução direta. Arquivo de pesos, número de parâmetros e uso de RAM/VRAM são medidas diferentes; não há um limite rígido de memória de 6 GB. A seleção **Modelo local** também mantém TranslateGemma 4B (3,3 GB) como opção explícita, sem troca automática ou fallback.
 
-**Qualidade experimental:** na avaliação real, `ロード` virou “Rota”, uma frase produziu “Este espada custa 100 ouro.” e um nome ficou parcialmente em japonês. O teste confirma funcionamento, não precisão linguística. Tempos, saídas e limitações estão em [VALIDATION.md](VALIDATION.md).
+Ambos usam **uma mensagem de usuário por texto**, nomes/códigos de idioma e somente resposta final; a instrução existente foi preservada nas comparações. Selecionar TranslateGemma continua usando seu [template oficial](https://ollama.com/library/translategemma:4b), com duas linhas vazias antes do texto. Não há histórico, ferramentas, envio de imagens ou schema JSON local. Tokens retornados pelo Ollama são processamento local, **sem cobrança de API**, com uso de memória, energia e CPU/GPU.
 
-Para compartilhar, envie o código/ZIP do Git e estas instruções. Cada amigo instala as dependências e baixa seus próprios modelos. Não envie `.venv`, `.models`, `.local-ollama`, logs, configurações pessoais ou credenciais. O repositório privado exige acesso para clonar. **Pesos não são redistribuídos pelo projeto**: TranslateGemma usa os [termos Gemma incluídos no modelo](https://ollama.com/library/translategemma:4b/blobs/3e2c24001f9e), não uma licença MIT; revise também os [termos oficiais atuais](https://ai.google.dev/gemma/terms) antes de redistribuir derivados/pesos.
+**Qualidade experimental:** falas isoladas, nomes e menus podem sair errados. Os resultados do Qwen3 e do TranslateGemma estão separados em [VALIDATION.md](VALIDATION.md). Mais parâmetros não garantem corrigir OCR errado. Se a GPU estiver ocupada por um jogo, Ollama pode usar CPU e ficar mais lento; os tempos dependem da memória disponível durante a sessão.
+
+Para compartilhar, envie o código/ZIP do Git e estas instruções. Cada amigo instala as dependências e baixa seus próprios modelos. Não envie `.venv`, `.models`, `.local-ollama`, logs, configurações pessoais ou credenciais. O repositório privado exige acesso para clonar. **Pesos não são redistribuídos pelo projeto**: Qwen3 8B tem [licença Apache 2.0 incluída no modelo](https://ollama.com/library/qwen3:8b/blobs/d18a5cc71b84). A opção TranslateGemma usa os [termos Gemma](https://ollama.com/library/translategemma:4b/blobs/3e2c24001f9e); revise os [termos oficiais atuais](https://ai.google.dev/gemma/terms) antes de redistribuir derivados/pesos.
 
 ## OpenAI: opção paga explícita
 
@@ -76,7 +78,7 @@ Escolha **Configurações → Provedor: OpenAI** para usar a integração existe
 No PowerShell que iniciará o programa:
 
 ```powershell
-Set-Location 'C:\Users\user\Desktop\OCR'
+Set-Location 'C:\Users\user\Desktop\YomiLens'
 $chave = Read-Host 'API key da OpenAI' -AsSecureString
 $env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $chave).Password
 powershell -ExecutionPolicy Bypass -File .\start.ps1
@@ -91,7 +93,7 @@ A implementação usa HTTPS da biblioteca padrão e a [API Responses](https://de
 Abra a janela multilíngue de teste em outro PowerShell:
 
 ```powershell
-Set-Location 'C:\Users\user\Desktop\OCR'
+Set-Location 'C:\Users\user\Desktop\YomiLens'
 powershell -ExecutionPolicy Bypass -File .\start.ps1 -Demo
 ```
 
@@ -156,7 +158,7 @@ Clique **Configurações**, ao lado de Start/Pause/Stop:
 - **Provedor:** Ollama local (padrão) ou OpenAI (API paga explícita).
 - **Idioma de origem local:** manual, japonês por padrão. Não há autodetecção local; outros pares selecionáveis ainda não foram validados linguisticamente.
 - **Idioma / grupo do OCR:** selecione o sistema de escrita do jogo; o primeiro uso de um grupo baixa seu modelo oficial fora da thread da interface. Destino da tradução: português brasileiro.
-- **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`. Modelo/tarifas/teto pagos aparecem apenas ao escolher OpenAI. Ollama permanece `translategemma:4b`.
+- **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`. Modelo/tarifas/teto pagos aparecem apenas ao escolher OpenAI. Ollama permite escolher Qwen3 8B (5,2 GB, padrão) ou TranslateGemma 4B (3,3 GB); confirme que o modelo escolhido foi baixado.
 - **Intervalo de estabilização:** 100–1500 ms; padrão 400 ms. Texto que continua mudando tem espera máxima de 1500 ms.
 - **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. OpenAI sem chave não envia pedidos; Ollama não usa chave.
 - **Sobreposição:** padrão ON; também tem botão no painel. Não intercepta mouse/teclado. Se o Windows recusar a exclusão da captura, o overlay é fechado e a tradução continua na tabela.
@@ -187,7 +189,7 @@ O cache em memória guarda até 512 entradas por texto exato, origem (manual no 
 
 Estados: **Detectado**, **Aguardando estabilização**, **Traduzindo**, **Traduzido**, **Cache**, **Erro**. Em erro, o OCR continua. Ollama não repete pedidos automaticamente nem aciona um provedor pago. OpenAI mantém até três tentativas para erros transitórios, sujeitas ao controle de consumo. Depois de falhar, texto novo, Pause→Start ou OFF→ON permitem tentar a revisão novamente. Corrija primeiro serviço/modelo local ou configuração/acesso pago.
 
-OpenAI conserva o prompt de tradução natural, menus curtos e preservação de nomes/números, com schema de IDs/traduções. Ollama usa o template oficial TranslateGemma sem instruções extras. **Não há histórico automático ativo** nem contexto de jogo enviado ao modelo local; menus ambíguos e nomes podem ser traduzidos incorretamente.
+OpenAI conserva o prompt de tradução natural, menus curtos e preservação de nomes/números, com schema de IDs/traduções. Ollama mantém a instrução de tradução em uma única mensagem, com thinking desativado. **Não há histórico automático ativo** nem contexto de jogo enviado ao modelo local; menus ambíguos e nomes podem ser traduzidos incorretamente.
 
 ## Logs
 
@@ -232,7 +234,7 @@ Para preparar outro grupo antecipadamente: `.\.venv\Scripts\python.exe -m gamele
 - `gamelens/overlay.py`: sobreposição transparente aos cliques, exclusão da captura e ajuste do texto às caixas.
 - `gamelens/mvp_translation.py`: estabilização, cache, worker de tradução, estados e descarte de revisões antigas.
 - `gamelens/translator.py`: contrato `TranslationProvider`, acesso real à OpenAI e validação das respostas.
-- `gamelens/ollama_translation.py`: acesso somente loopback, verificação de pesos locais e template oficial TranslateGemma.
+- `gamelens/ollama_translation.py`: acesso somente loopback, verificação de pesos locais, instrução de tradução e thinking desativado.
 - `iniciar-ollama-local.ps1`: inicia Ollama oculto no loopback, com cloud desabilitado; não instala nem baixa modelos.
 - `gamelens/ocr.py`, `core.py`, `win32.py`: reutilização dos helpers existentes de OCR, retângulos e coordenadas Windows.
 - `gamelens/__main__.py` e `start.ps1`: entrada do MVP.
@@ -261,7 +263,7 @@ O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com traduçã
 
 `--translate` escolhe OpenAI explicitamente e exige chave real. **`--local` usa Ollama real, sem chave ou API paga**, verificando o mesmo fluxo e cache. Os dois modos são mutuamente exclusivos. `local_evaluation` traduz seis frases japonesas usando o mesmo provedor local e imprime saídas/tempos/tokens; não certifica qualidade automaticamente. Nenhum desses testes troca o modelo para contornar falhas.
 
-`python -m tests.mvp.local_evaluation --photo-cases` avalia os trechos visíveis nas fotos do jogo, transcritos manualmente, e um exemplo de duas linhas identificado como sintético. Não executa OCR nem reconstitui a linha escondida pelo overlay. Esses ensaios confirmaram erros de sentido do 4B mesmo com texto digitado corretamente; consulte [VALIDATION.md](VALIDATION.md).
+`python -m tests.mvp.local_evaluation --photo-cases` avalia as transcrições corrigidas e os trechos das duas fotos combinados manualmente, sem executar OCR ou reconstituir texto escondido. Use `--model qwen3:8b` ou `--model translategemma:4b` para uma comparação explícita pelo mesmo provedor; não muda a configuração salva do aplicativo. Uma leitura inicial da primeira foto confundiu `なさそう` com `なきそう` e foi corrigida no relatório; consulte [VALIDATION.md](VALIDATION.md).
 
 Para exercitar também o seletor nativo por eventos Qt:
 

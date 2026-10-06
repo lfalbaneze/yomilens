@@ -13,7 +13,7 @@ from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
 from .mvp_translation import TranslationSession, TEST_PHRASE
 from .usage import MODEL_PRICES, prices
-from .ollama_translation import OllamaProvider, OLLAMA_MODEL, SOURCE_LANGUAGES
+from .ollama_translation import LOCAL_MODELS, SOURCE_LANGUAGES
 from .ocr import OCR_LANGUAGES
 from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
@@ -153,7 +153,12 @@ class SettingsDialog(QDialog):
         self.backend.addItem('OpenAI — API paga, seleção explícita', 'openai')
         self.backend.setCurrentIndex(self.backend.findData(options.provider))
         form.addRow('Provedor de tradução', self.backend)
-        form.addRow('Modelo local', QLabel(OLLAMA_MODEL+' • 127.0.0.1:11434'))
+        self.local_model = QComboBox()
+        for model, label in LOCAL_MODELS.items():
+            self.local_model.addItem(label, model)
+        self.local_model.setCurrentIndex(self.local_model.findData(options.ollama_model))
+        form.addRow('Modelo local', self.local_model)
+        form.addRow(QLabel('Somente 127.0.0.1:11434. Tamanho do download não limita VRAM.'))
         self.source = QComboBox()
         for code, (label, _) in SOURCE_LANGUAGES.items():
             self.source.addItem(label, code)
@@ -235,6 +240,7 @@ class SettingsDialog(QDialog):
         paid = self.backend.currentData() == 'openai'
         self.paid_group.setVisible(paid)
         self.source.setEnabled(not paid)
+        self.local_model.setEnabled(not paid)
 
     def restore_defaults(self):
         defaults = MVPOptions()
@@ -249,6 +255,7 @@ class SettingsDialog(QDialog):
         self.model_prices(defaults.model)
         self.backend.setCurrentIndex(self.backend.findData(defaults.provider))
         self.source.setCurrentIndex(self.source.findData(defaults.source_language))
+        self.local_model.setCurrentIndex(self.local_model.findData(defaults.ollama_model))
 
     def model_prices(self, model):
         for widget, value in zip(self.rates, MODEL_PRICES.get(model.strip(), (0, 0, 0))):
@@ -259,7 +266,7 @@ class SettingsDialog(QDialog):
                           self.model.text().strip(), self.stable.value(),
                           self.language.currentData(), self.overlay.isChecked(), self.budget.value(),
                           self.model.text().strip(), *(widget.value() for widget in self.rates),
-                          self.backend.currentData(), self.source.currentData()).validate()
+                          self.backend.currentData(), self.source.currentData(), self.local_model.currentData()).validate()
 
 
 class MVPWindow(QMainWindow):
@@ -538,7 +545,7 @@ class MVPWindow(QMainWindow):
         if local:
             availability = getattr(self.translation.provider, 'availability', 'Provedor de teste.')
             diagnostic = f'Ollama local • Modelo: {self.options.translation_model} • Origem: {SOURCE_LANGUAGES[self.options.source][0]} → pt-BR\n{availability}\nChave OpenAI não é necessária. Sem detecção automática e sem fallback pago.'
-            self.test_warning_label.setText('Testa uma frase japonesa → pt-BR no Ollama local. Usa CPU/GPU, sem cobrança de API.\n4B experimental: pode errar menus, nomes e gramática. Só inicia ao clicar; não baixa modelos.')
+            self.test_warning_label.setText('Testa uma frase japonesa → pt-BR no Ollama local. Usa CPU/GPU, sem cobrança de API.\nTradução experimental; o modelo escolhido pode errar. Sem modo thinking. Só inicia ao clicar; não baixa modelos.')
         else:
             key = 'Chave OpenAI detectada' if self.translation.key_detected else 'Chave OpenAI não detectada'
             diagnostic = f'{key} (somente presença da variável; não confirma autenticação).\nOpenAI selecionada explicitamente • Modelo: {self.options.model} • Origem automática → pt-BR'
