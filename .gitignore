@@ -11,3 +11,4 @@ direct-report.json
 logs/
 mvp-settings.json
 mvp-settings.tmp
+*.lnk

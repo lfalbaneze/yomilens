@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
-from PySide6.QtGui import QPainter, QColor, QImage, QPen
+from PySide6.QtGui import QPainter, QColor, QImage, QPen, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
@@ -441,7 +441,10 @@ def configure_logging():
     logger.propagate = False
     if not logger.handlers:
         formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
-        for handler in (logging.StreamHandler(), RotatingFileHandler(folder/'ocr.log', maxBytes=1_000_000, backupCount=1, encoding='utf-8')):
+        handlers = [RotatingFileHandler(folder/'ocr.log', maxBytes=1_000_000, backupCount=1, encoding='utf-8')]
+        if sys.stderr is not None:  # pythonw abre a interface sem um terminal.
+            handlers.insert(0, logging.StreamHandler())
+        for handler in handlers:
             handler.setFormatter(formatter)
             logger.addHandler(handler)
 
@@ -453,6 +456,7 @@ def main():
     # O painel fica oculto durante a seleção; fechar o último seletor não encerra o app.
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName('YomiLens')
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent/'assets'/'yomilens.ico')))
     window = MVPWindow()
     window.closed.connect(app.quit)
     return app.exec()

@@ -4,6 +4,28 @@ YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo
 
 Esta etapa implementa **captura de uma única região → PaddleOCR japonês local → tradução pt-BR pela API OpenAI**, por bloco e sem overlay sobre o jogo. O painel mostra original, tradução, confiança, coordenadas, ID e status. Sem chave, captura e OCR continuam funcionando normalmente.
 
+## Abrir com dois cliques
+
+Nesta máquina, há atalhos com ícone próprio na área de trabalho e nesta pasta:
+
+- **YomiLens**: abre o aplicativo diretamente, sem janela de terminal.
+- **YomiLens - Teste japones**: abre as frases japonesas para teste.
+
+Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois de baixar o projeto ou mover a pasta (após preparar o ambiente):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\criar-atalhos.ps1
+```
+
+Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. Os atalhos leem `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão. O OCR continua funcionando sem chave. As instruções de configuração abaixo permanecem válidas.
+
+Verificação nativa dos atalhos (abre e fecha apenas as janelas iniciadas pelo próprio teste):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\mvp\windows_shortcut.ps1
+powershell -ExecutionPolicy Bypass -File .\tests\mvp\windows_shortcut.ps1 -Demo
+```
+
 ## Instalar no Windows PowerShell
 
 Requisitos: Windows 10 2004+ ou Windows 11, Python **3.12 x64**, desktop desbloqueado/interativo. O reconhecimento usa CPU; não precisa de CUDA.

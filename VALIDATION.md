@@ -4,6 +4,8 @@ Esta documentação se refere à entrada `python -m gamelens`: uma região com c
 
 ## Segunda etapa: tradução por bloco
 
+Inicialização fácil: atalhos **YomiLens** e **YomiLens - Teste japones** criados na área de trabalho e na pasta do projeto. Ambos abriram suas janelas reais usando `pythonw`, sem terminal, no teste `tests/mvp/windows_shortcut.ps1` (normal e `-Demo`). O ícone próprio ICO foi conferido nos tamanhos 16, 24, 32, 48, 64, 128 e 256 px, com transparência; também é usado pelas janelas do app. Nenhuma instalação ou dependência nova. Os logs em arquivo funcionam sem console.
+
 | Teste executado | Resultado |
 |---|---|
 | `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py` | **68 testes passaram**, incluindo regressão dos helpers reutilizados |

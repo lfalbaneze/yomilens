@@ -1,7 +1,8 @@
 """Fonte estática para testar mudança de texto e evitar OCR em imagens iguais."""
 import sys
+from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QColor, QPainter
+from PySide6.QtGui import QFont, QColor, QPainter, QIcon
 from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox
 from .win32 import enable_dpi
 
@@ -87,6 +88,7 @@ class JapaneseSample(QWidget):
 def main():
     enable_dpi()
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent/'assets'/'yomilens.ico')))
     source = JapaneseSample()
     source.show()
     return app.exec()
