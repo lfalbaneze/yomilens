@@ -1,0 +1,126 @@
+"""Captura, PaddleOCR, coordenadas e mudanças REAIS da única região selecionada."""
+import argparse
+import ctypes
+from ctypes import wintypes
+import sys
+import tempfile
+from pathlib import Path
+import time
+from PySide6.QtCore import Qt, QTimer, QPointF
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication
+from gamelens.core import Rect
+from gamelens.mvp_ui import MVPWindow, configure_logging, cursor_pixels
+from gamelens.mvp_demo import JapaneseSample
+from gamelens.win32 import enable_dpi, position, user32
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--monitor',type=int,default=1)
+    parser.add_argument('--preview',help='Salvar explicitamente uma prévia da própria interface de teste.')
+    parser.add_argument('--select',action='store_true',help='Testar arrasto real do seletor, movendo/restaurando o cursor brevemente.')
+    args = parser.parse_args()
+    enable_dpi()
+    configure_logging()
+    app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    temporary_settings = tempfile.TemporaryDirectory()
+    window = MVPWindow(settings_path=Path(temporary_settings.name)/'settings.json')
+    source = JapaneseSample()
+    source.setWindowFlags(source.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
+    source.show()
+    import mss
+    with mss.MSS() as capture:
+        monitor = capture.monitors[args.monitor]
+    position(source.winId(),Rect(monitor['left']+30,monitor['top']+60,1000,380))
+    state = {'phase':0,'result':None,'ticks':0,'deadline':time.monotonic()+90}
+    def finish(ok,message):
+        if state['result'] is not None:
+            return
+        state['result'] = ok
+        print(message,flush=True)
+        window.close()
+        source.close()
+        app.quit()
+    def select():
+        client, origin = wintypes.RECT(),wintypes.POINT(0,0)
+        user32.GetClientRect.argtypes = [wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+        user32.ClientToScreen.argtypes = [wintypes.HWND,ctypes.POINTER(wintypes.POINT)]
+        user32.GetClientRect(int(source.winId()),ctypes.byref(client))
+        user32.ClientToScreen(int(source.winId()),ctypes.byref(origin))
+        # O recorte deixa de fora botões/bordas: a imagem fica realmente estática entre frases.
+        region = Rect(origin.x+15,origin.y+90,client.right-30,190)
+        if not args.select:
+            window.selected(region)
+            return
+        previous = cursor_pixels()
+        window.select_area()
+        panel = next(p for p in window.selection.panels if p.monitor.contains(region.x,region.y))
+        user32.SetCursorPos.argtypes = [ctypes.c_int,ctypes.c_int]
+        try:
+            for event_type, x, y, buttons in [(QMouseEvent.Type.MouseButtonPress,region.x,region.y,Qt.MouseButton.LeftButton),(QMouseEvent.Type.MouseButtonRelease,region.x+region.w,region.y+region.h,Qt.MouseButton.NoButton)]:
+                assert user32.SetCursorPos(int(x),int(y))
+                point = QPointF((x-panel.monitor.x)/panel.devicePixelRatioF(),(y-panel.monitor.y)/panel.devicePixelRatioF())
+                event = QMouseEvent(event_type,point,point,Qt.MouseButton.LeftButton,buttons,Qt.KeyboardModifier.NoModifier)
+                app.sendEvent(panel,event)
+            assert window.region == region and window.selection is None
+        finally:
+            user32.SetCursorPos(*previous)
+    def check():
+        state['ticks'] += 1
+        if time.monotonic() > state['deadline']:
+            finish(False,'Timeout do teste MVP.')
+            return
+        if window.status_label.text().startswith('Erro:'):
+            finish(False,window.status_label.text())
+            return
+        text = '\n'.join(window.table.item(r,1).text() for r in range(window.table.rowCount()))
+        if state['phase'] == 0 and 'こんにちは' in text and window.timings.get('skipped',0) >= 3:
+            assert window.timings['ocr_calls'] == 1
+            assert window.preview.image.width() == window.region.w
+            for row in range(window.table.rowCount()):
+                local = list(map(int,window.table.item(row,3).text().split(',')))
+                desktop = list(map(int,window.table.item(row,4).text().split(',')))
+                assert desktop[0] == local[0]+window.region.x and desktop[1] == local[1]+window.region.y
+            source.advance()
+            state['phase'] = 1
+        elif state['phase'] == 1 and 'この剣' in text:
+            source.toggle_text()
+            state['phase'] = 2
+        elif state['phase'] == 2 and window.table.rowCount() == 0 and window.timings.get('ocr_calls',0) >= 3:
+            window.pause()
+            state['captures'] = window.timings['captures']
+            state['resume_at'] = time.monotonic()+.6
+            state['phase'] = 3
+        elif state['phase'] == 3 and time.monotonic() >= state['resume_at']:
+            assert window.timings['captures'] == state['captures']
+            source.toggle_text()
+            window.start()
+            state['phase'] = 4
+        elif state['phase'] == 4 and 'この剣' in text:
+            assert state['ticks'] >= 10
+            if args.preview:
+                window.grab().save(args.preview)
+            window.stop()
+            assert window.preview.image is None and window.table.rowCount() == 0
+            forbidden = ('gamelens.translator','gamelens.engine','gamelens.ui')
+            assert not any(name in sys.modules for name in forbidden)
+            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, uma única região, imagem igual sem novo OCR, troca/remoção de texto, Pause/Start/Stop e interface responsiva. Nenhum módulo de tradução carregado.')
+    timer = QTimer()
+    def guarded_check():
+        try:
+            check()
+        except Exception as exc:
+            finish(False,f'Falha do teste: {type(exc).__name__}: {exc}')
+    timer.timeout.connect(guarded_check)
+    timer.start(100)
+    QTimer.singleShot(350,select)
+    app.exec()
+    temporary_settings.cleanup()
+    return 0 if state['result'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

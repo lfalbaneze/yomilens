@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+profiles/
+dependency-report.json
+*.log
+.models/
+direct-report.json
+logs/
+mvp-settings.json
+mvp-settings.tmp

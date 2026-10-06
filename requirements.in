@@ -1,0 +1,8 @@
+# MVP captura + OCR: Windows x64/Python 3.12; versões verificadas neste ambiente.
+# requirements.txt fixa também as dependências transitivas do PaddleOCR.
+PySide6==6.10.2
+mss==10.2.0
+numpy==2.2.6
+paddleocr==3.4.0
+paddlepaddle==3.2.2
+pytest==9.0.2

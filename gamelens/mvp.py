@@ -1,0 +1,207 @@
+"""MVP local: uma região, um worker, nenhuma tradução ou requisição de API."""
+from dataclasses import asdict, dataclass
+import json
+import logging
+from pathlib import Path
+import threading
+import time
+import numpy as np
+from PySide6.QtCore import QObject, Signal
+from .core import Rect
+from .ocr import LocalOCR
+
+
+logger = logging.getLogger('gamelens.mvp')
+
+
+@dataclass(frozen=True)
+class MVPOptions:
+    interval_ms: int = 250
+    confidence_percent: int = 0
+
+    def validate(self):
+        if type(self.interval_ms) is not int or not 100 <= self.interval_ms <= 5000:
+            raise ValueError('O intervalo precisa estar entre 100 e 5000 ms.')
+        if type(self.confidence_percent) is not int or not 0 <= self.confidence_percent <= 100:
+            raise ValueError('A confiança precisa estar entre 0 e 100%.')
+        return self
+
+    @classmethod
+    def load(cls, path):
+        path = Path(path)
+        if not path.exists():
+            return cls()
+        if path.stat().st_size > 8192:
+            raise ValueError('Arquivo de configurações grande demais.')
+        return cls(**json.loads(path.read_text(encoding='utf-8'))).validate()
+
+    def save(self, path):
+        self.validate()
+        path = Path(path)
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(asdict(self), indent=2), encoding='utf-8')
+        temporary.replace(path)
+
+
+def between(a, b):
+    x, y = round(min(a[0], b[0])), round(min(a[1], b[1]))
+    return Rect(x, y, round(max(a[0], b[0]))-x, round(max(a[1], b[1]))-y)
+
+
+@dataclass
+class Observation:
+    image: np.ndarray
+    detections: list
+    image_changed: bool
+    content_changed: bool
+    ocr_ms: float
+
+
+class FrameProcessor:
+    """Compara pixels exatos; também evita atualizar a tabela se o resultado for igual."""
+    def __init__(self, ocr):
+        self.ocr = ocr
+        self.image = None
+        self.region = None
+        self.detections = []
+        self.signature = None
+
+    @staticmethod
+    def content(detections):
+        return tuple((d.text, d.rect, round(d.confidence, 3)) for d in detections)
+
+    def process(self, image, region):
+        if region == self.region and self.image is not None and np.array_equal(image, self.image):
+            return Observation(self.image, self.detections, False, False, 0)
+        started = time.perf_counter()
+        # Não agrupa frases ou filtra confiança: esta etapa é diagnóstico das caixas do OCR.
+        detections = self.ocr.recognize(image, region, region='selected', confidence=0)
+        ocr_ms = (time.perf_counter()-started)*1000
+        signature = self.content(detections)
+        content_changed = signature != self.signature
+        self.image, self.region = image.copy(), region
+        self.detections, self.signature = detections, signature
+        return Observation(self.image, detections, True, content_changed, ocr_ms)
+
+
+class OCRSession(QObject):
+    observed = Signal(int, object, object, object)
+    metrics = Signal(int, object)
+    status = Signal(int, str)
+    failed = Signal(int, str)
+
+    def __init__(self, ocr_factory=LocalOCR, capture_factory=None, interval=.25):
+        super().__init__()
+        self.ocr_factory = ocr_factory
+        self.capture_factory = capture_factory
+        self.interval = interval
+        self.condition = threading.Condition()
+        self.state = 'stopped'
+        self.region = None
+        self.generation = 0
+        self.epoch = 0
+        self.shutdown = False
+        self.thread = None
+
+    def start(self, region):
+        if not region.valid() or region.w < 8 or region.h < 8:
+            raise ValueError('Selecione uma área com pelo menos 8 × 8 pixels.')
+        with self.condition:
+            if self.shutdown:
+                raise RuntimeError('A sessão foi encerrada.')
+            if self.state == 'running' and self.region == region:
+                return self.generation
+            if self.state != 'paused' or self.region != region:
+                self.epoch += 1
+            self.region = region
+            self.state = 'running'
+            self.generation += 1
+            generation = self.generation
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self.run, daemon=True, name='captura-ocr')
+                self.thread.start()
+            self.condition.notify_all()
+        return generation
+
+    def pause(self):
+        with self.condition:
+            self.state = 'paused'
+            self.generation += 1
+            self.condition.notify_all()
+
+    def stop(self):
+        with self.condition:
+            self.state = 'stopped'
+            self.generation += 1
+            self.epoch += 1
+            self.condition.notify_all()
+
+    def close(self):
+        with self.condition:
+            self.shutdown = True
+            self.generation += 1
+            self.condition.notify_all()
+
+    def current(self, generation):
+        with self.condition:
+            return not self.shutdown and self.state == 'running' and generation == self.generation
+
+    def run(self):
+        generation = -1
+        try:
+            import mss
+            factory = self.capture_factory or mss.MSS
+            processor = None
+            active_epoch = -1
+            delivered_generation = -1
+            captures = calls = skipped = 0
+            with factory() as capture:
+                while True:
+                    with self.condition:
+                        self.condition.wait_for(lambda: self.shutdown or self.state == 'running')
+                        if self.shutdown:
+                            return
+                        generation, region, epoch = self.generation, self.region, self.epoch
+                    if processor is None:
+                        self.status.emit(generation, 'Carregando modelos japoneses locais...')
+                        processor = FrameProcessor(self.ocr_factory())
+                    if epoch != active_epoch:
+                        processor = FrameProcessor(processor.ocr)
+                        active_epoch = epoch
+                        captures = calls = skipped = 0
+                    if not self.current(generation):
+                        continue
+                    started = time.perf_counter()
+                    self.status.emit(generation, 'Capturando a área selecionada')
+                    image = np.asarray(capture.grab({'left': round(region.x), 'top': round(region.y), 'width': round(region.w), 'height': round(region.h)}))[:, :, :3].copy()
+                    capture_ms = (time.perf_counter()-started)*1000
+                    if not self.current(generation):
+                        continue
+                    self.status.emit(generation, 'Reconhecendo texto japonês')
+                    observation = processor.process(image, region)
+                    captures += 1
+                    if observation.image_changed:
+                        calls += 1
+                    else:
+                        skipped += 1
+                    timings = {'capture_ms': round(capture_ms, 2), 'ocr_ms': round(observation.ocr_ms, 2), 'captures': captures, 'ocr_calls': calls, 'skipped': skipped}
+                    logger.info('capture_ms=%.2f ocr_ms=%.2f ocr_skipped=%s', capture_ms, observation.ocr_ms, int(not observation.image_changed))
+                    if self.current(generation):
+                        self.metrics.emit(generation, timings)
+                        if observation.image_changed or delivered_generation != generation:
+                            self.observed.emit(generation, region, observation, timings)
+                            delivered_generation = generation
+                        self.status.emit(generation, 'Acompanhando' if observation.image_changed else 'Imagem igual — OCR reutilizado')
+                    with self.condition:
+                        if self.state == 'running' and generation == self.generation and not self.shutdown:
+                            self.condition.wait(timeout=self.interval)
+        except Exception as exc:
+            logger.error('worker_error=%s', type(exc).__name__)
+            with self.condition:
+                generation = self.generation
+                report = not self.shutdown and self.state == 'running'
+                self.thread = None
+                if report:
+                    self.state = 'stopped'
+            if report:
+                self.failed.emit(generation, f'{type(exc).__name__}: não foi possível capturar/reconhecer. Consulte o README e execute o carregamento de modelos no terminal.')

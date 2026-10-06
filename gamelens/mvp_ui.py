@@ -1,0 +1,396 @@
+"""Seleção única e painel de inspeção OCR. Caixas ficam na prévia, não sobre o jogo."""
+import ctypes
+from dataclasses import replace
+from ctypes import wintypes
+import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import sys
+from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
+from PySide6.QtGui import QPainter, QColor, QImage, QPen
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox)
+from .core import Rect
+from .mvp import OCRSession, MVPOptions, between
+from .win32 import enable_dpi, position, exclude, user32
+
+
+def cursor_pixels():
+    point = wintypes.POINT()
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    if not user32.GetCursorPos(ctypes.byref(point)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return point.x, point.y
+
+
+class SelectionPanel(QWidget):
+    def __init__(self, controller, monitor):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
+        self.controller, self.monitor = controller, monitor
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setWindowTitle('YomiLens — Selecionar área')
+        self.show()
+        position(self.winId(), monitor)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(10, 20, 30, 55))
+        p.setPen(QColor('white'))
+        p.drawText(20, 30, 'Arraste uma área para OCR japonês. Esc cancela.')
+        if self.controller.anchor is not None:
+            rect = between(self.controller.anchor, self.controller.pointer).local(self.monitor, self.devicePixelRatioF())
+            p.setPen(QPen(QColor('#38d9a9'), 2))
+            p.drawRect(QRectF(rect.x, rect.y, rect.w, rect.h))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.controller.anchor = self.controller.pointer = cursor_pixels()
+            self.controller.repaint()
+
+    def mouseMoveEvent(self, event):
+        if self.controller.anchor is not None:
+            self.controller.pointer = cursor_pixels()
+            self.controller.repaint()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.controller.anchor is not None:
+            rect = between(self.controller.anchor, cursor_pixels())
+            if rect.w < 8 or rect.h < 8:
+                self.controller.anchor = None
+                self.controller.repaint()
+            else:
+                self.controller.finish(rect)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.controller.finish(None)
+
+
+class AreaSelection(QObject):
+    completed = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        import mss
+        self.anchor = self.pointer = None
+        with mss.MSS() as capture:
+            monitors = [Rect(m['left'], m['top'], m['width'], m['height']) for m in capture.monitors[1:]]
+        # Uma janela por monitor evita misturar DPI; o resultado continua sendo um único retângulo.
+        self.panels = [SelectionPanel(self, monitor) for monitor in monitors]
+        panel = next((p for p in self.panels if p.monitor.contains(*cursor_pixels())), self.panels[0])
+        panel.activateWindow()
+        panel.setFocus()
+
+    def repaint(self):
+        for panel in self.panels:
+            panel.update()
+
+    def finish(self, rect):
+        for panel in self.panels:
+            panel.close()
+        self.completed.emit(rect)
+
+
+class Preview(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.image = None
+        self.detections = []
+        self.region = None
+        self.setMinimumSize(320, 180)
+
+    def set_observation(self, region, observation):
+        image = observation.image
+        # MSS fornece BGR; QImage.copy() mantém os dados válidos após a entrega do worker.
+        self.image = QImage(image.data, image.shape[1], image.shape[0], image.strides[0], QImage.Format.Format_BGR888).copy()
+        self.region, self.detections = region, observation.detections
+        self.update()
+
+    def clear(self):
+        self.image = None
+        self.detections = []
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#161b22'))
+        if self.image is None:
+            p.setPen(QColor('#ffffff'))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, 'Selecione uma área para visualizar a captura e as caixas OCR.')
+            return
+        scale = min(self.width()/self.image.width(), self.height()/self.image.height())
+        dx, dy = (self.width()-self.image.width()*scale)/2, (self.height()-self.image.height()*scale)/2
+        p.translate(dx, dy)
+        p.scale(scale, scale)
+        p.drawImage(QPointF(0, 0), self.image)
+        p.setPen(QPen(QColor('#38d9a9'), 2/scale))
+        for index, d in enumerate(self.detections, 1):
+            r = d.rect.local(self.region)
+            p.drawRect(QRectF(r.x, r.y, r.w, r.h))
+            p.drawText(QPointF(r.x+3, r.y+15), str(index))
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, options, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Configurações do OCR')
+        self.setMinimumWidth(440)
+        form = QFormLayout(self)
+        self.interval = QSpinBox()
+        self.interval.setRange(100, 5000)
+        self.interval.setSingleStep(50)
+        self.interval.setSuffix(' ms')
+        self.interval.setValue(options.interval_ms)
+        form.addRow('Intervalo entre leituras', self.interval)
+        form.addRow(QLabel('Menor: atualiza mais rápido e usa mais CPU.\nMaior: economiza recursos. O tempo do OCR é somado ao intervalo.'))
+        self.confidence = QSpinBox()
+        self.confidence.setRange(0, 100)
+        self.confidence.setSuffix(' %')
+        self.confidence.setValue(options.confidence_percent)
+        form.addRow('Confiança mínima para exibir', self.confidence)
+        form.addRow(QLabel('0% mostra todos os resultados para diagnóstico.\nValores maiores escondem texto e caixas de baixa confiança.'))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText('Salvar')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Cancelar')
+        buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).setText('Restaurar padrão')
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self.restore_defaults)
+        form.addRow(buttons)
+
+    def restore_defaults(self):
+        defaults = MVPOptions()
+        self.interval.setValue(defaults.interval_ms)
+        self.confidence.setValue(defaults.confidence_percent)
+
+    def options(self):
+        return MVPOptions(self.interval.value(), self.confidence.value()).validate()
+
+
+class MVPWindow(QMainWindow):
+    closed = Signal()
+
+    def __init__(self, session=None, settings_path=None):
+        super().__init__()
+        self.setWindowTitle('YomiLens — MVP Captura + OCR')
+        self.resize(980, 780)
+        self.region = None
+        self.selection = None
+        self.session = session or OCRSession()
+        self.settings_path = Path(settings_path) if settings_path is not None else Path(__file__).resolve().parent.parent/'mvp-settings.json'
+        configuration_error = ''
+        try:
+            self.options = MVPOptions.load(self.settings_path)
+        except (ValueError, TypeError, OSError):
+            self.options = MVPOptions()
+            configuration_error = 'Configuração inválida ou inacessível. Usando valores padrão; abra Configurações para corrigir.'
+        self.session.interval = self.options.interval_ms/1000
+        self.last_observation = None
+        self.signature = None
+        self.timings = {}
+        root = QWidget()
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
+        layout.addWidget(QLabel('OCR japonês local • Uma única região • Nenhuma tradução ou API'))
+        buttons = QHBoxLayout()
+        self.select_button = QPushButton('Selecionar área')
+        self.start_button = QPushButton('Start')
+        self.pause_button = QPushButton('Pause')
+        self.stop_button = QPushButton('Stop')
+        self.settings_button = QPushButton('Configurações')
+        for button, callback in [(self.select_button,self.select_area),(self.start_button,self.start),(self.pause_button,self.pause),(self.stop_button,self.stop),(self.settings_button,self.configure)]:
+            buttons.addWidget(button)
+            button.clicked.connect(callback)
+        layout.addLayout(buttons)
+        self.options_label = QLabel()
+        layout.addWidget(self.options_label)
+        self.update_options_label()
+        self.region_label = QLabel('Área: nenhuma. Selecione um retângulo sobre a tela.')
+        layout.addWidget(self.region_label)
+        self.preview = Preview()
+        layout.addWidget(self.preview, 2)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(['#', 'Texto japonês', 'Confiança', 'Caixa no recorte (x, y, w, h)', 'Caixa no desktop (x, y, w, h)'])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 35)
+        self.table.setColumnWidth(2, 85)
+        self.table.setColumnWidth(3, 205)
+        self.table.setColumnWidth(4, 205)
+        layout.addWidget(self.table, 1)
+        self.status_label = QLabel('Parado. Selecione uma área; a seleção inicia o acompanhamento.')
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        self.metrics_label = QLabel('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
+        layout.addWidget(self.metrics_label)
+        self.session.observed.connect(self.on_observed)
+        self.session.metrics.connect(self.on_metrics)
+        self.session.status.connect(self.on_status)
+        self.session.failed.connect(self.on_failure)
+        self.update_buttons()
+        self.show()
+        if configuration_error:
+            self.status_label.setText(configuration_error)
+        try:
+            exclude(self.winId())
+        except OSError:
+            self.status_label.setText('Mova o painel para fora da área selecionada: este Windows não permitiu excluir o painel da captura.')
+
+    def update_buttons(self):
+        running = self.session.state == 'running'
+        self.start_button.setEnabled(self.region is not None and not running and self.selection is None)
+        self.pause_button.setEnabled(running)
+        self.stop_button.setEnabled(self.session.state != 'stopped' or self.table.rowCount() > 0)
+
+    def update_options_label(self):
+        self.options_label.setText(f'Intervalo: {self.options.interval_ms} ms • Confiança mínima: {self.options.confidence_percent}%')
+
+    def apply_options(self, options):
+        options.save(self.settings_path)
+        self.options = options
+        with self.session.condition:
+            self.session.interval = options.interval_ms/1000
+            self.session.condition.notify_all()
+        self.update_options_label()
+        if self.last_observation is not None:
+            self.display_observation(*self.last_observation)
+
+    def configure(self):
+        was_running = self.session.state == 'running'
+        if was_running:
+            self.pause()
+        dialog = SettingsDialog(self.options, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self.apply_options(dialog.options())
+                self.status_label.setText('Configurações salvas. Serão lembradas na próxima abertura.')
+            except (ValueError, OSError) as exc:
+                QMessageBox.warning(self, 'Configurações', f'Não foi possível salvar as configurações: {exc}')
+        if was_running:
+            self.start()
+
+    def select_area(self):
+        if self.selection is not None:
+            return
+        self.session.pause()
+        self.hide()
+        try:
+            self.selection = AreaSelection()
+            self.selection.completed.connect(self.selected)
+        except Exception as exc:
+            self.show()
+            self.status_label.setText(f'Erro de seleção ({type(exc).__name__}).')
+        self.update_buttons()
+
+    def selected(self, rect):
+        self.selection = None
+        self.show()
+        if rect is not None:
+            self.session.stop()
+            self.region = rect
+            self.clear_results()
+            self.region_label.setText(f'Área física do desktop: x={rect.x}, y={rect.y}, largura={rect.w}, altura={rect.h} px')
+            self.start()
+        else:
+            self.status_label.setText('Seleção cancelada. A área anterior foi preservada; Start retoma.')
+        self.update_buttons()
+
+    def start(self):
+        if self.region is None:
+            return
+        try:
+            self.session.start(self.region)
+            self.status_label.setText('Iniciando captura + OCR japonês...')
+        except (ValueError, RuntimeError) as exc:
+            self.status_label.setText(str(exc))
+        self.update_buttons()
+
+    def pause(self):
+        self.session.pause()
+        self.status_label.setText('Pausado. Start retoma a mesma área; resultados preservados.')
+        self.update_buttons()
+
+    def stop(self):
+        self.session.stop()
+        self.clear_results()
+        self.status_label.setText('Parado. Resultados limpos; Start inicia novamente na mesma área.')
+        self.update_buttons()
+
+    def clear_results(self):
+        self.last_observation = None
+        self.signature = None
+        self.timings = {}
+        self.preview.clear()
+        self.table.setRowCount(0)
+        self.metrics_label.setText('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
+
+    def on_observed(self, generation, region, observation, timings):
+        if not self.session.current(generation):
+            return
+        self.last_observation = (region, observation)
+        self.display_observation(region, observation)
+
+    def display_observation(self, region, observation):
+        observation = replace(observation, detections=[d for d in observation.detections if d.confidence*100 >= self.options.confidence_percent])
+        self.preview.set_observation(region, observation)
+        from .mvp import FrameProcessor
+        signature = FrameProcessor.content(observation.detections)
+        if signature == self.signature:
+            return
+        self.signature = signature
+        self.table.setRowCount(len(observation.detections))
+        for row, d in enumerate(observation.detections):
+            local = d.rect.local(region)
+            def coordinates(r):
+                return ', '.join(str(round(v)) for v in (r.x,r.y,r.w,r.h))
+            for col, value in enumerate([str(row+1),d.text,f'{d.confidence:.1%}',coordinates(local),coordinates(d.rect)]):
+                self.table.setItem(row, col, QTableWidgetItem(value))
+        self.table.resizeRowsToContents()
+
+    def on_metrics(self, generation, timings):
+        if self.session.current(generation):
+            self.timings = timings
+            self.metrics_label.setText(f"Captura: {timings['capture_ms']:.2f} ms | OCR: {timings['ocr_ms']:.2f} ms | Chamadas OCR: {timings['ocr_calls']} | Imagens iguais ignoradas: {timings['skipped']}")
+
+    def on_status(self, generation, text):
+        if self.session.current(generation):
+            self.status_label.setText(text)
+
+    def on_failure(self, generation, text):
+        if generation == self.session.generation:
+            self.session.stop()
+            self.status_label.setText('Erro: '+text)
+            self.update_buttons()
+
+    def closeEvent(self, event):
+        self.session.close()
+        if self.selection:
+            for panel in self.selection.panels:
+                panel.close()
+        self.closed.emit()
+        super().closeEvent(event)
+
+
+def configure_logging():
+    folder = Path(__file__).resolve().parent.parent / 'logs'
+    folder.mkdir(exist_ok=True)
+    logger = logging.getLogger('gamelens.mvp')
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not logger.handlers:
+        formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
+        for handler in (logging.StreamHandler(), RotatingFileHandler(folder/'ocr.log', maxBytes=1_000_000, backupCount=1, encoding='utf-8')):
+            handler.setFormatter(formatter)
+            logger.addHandler(handler)
+
+
+def main():
+    enable_dpi()
+    configure_logging()
+    app = QApplication(sys.argv)
+    # O painel fica oculto durante a seleção; fechar o último seletor não encerra o app.
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName('YomiLens OCR MVP')
+    window = MVPWindow()
+    window.closed.connect(app.quit)
+    return app.exec()
