@@ -333,8 +333,8 @@ def test_real_provider_responses_contract_ids_and_untrusted_input(monkeypatch, s
 
 
 @pytest.mark.parametrize('failure,expected',[
-    (401,'Autenticação'),(403,'Autenticação'),(429,'Limite'),(500,'HTTP 500'),(400,'HTTP 400'),
-    ('offline','conexão'),('timeout','timeout'),('empty','inválido'),('malformed','inválido'),
+    (401,'Autenticação'),(403,'Permissão'),(429,'HTTP 429'),(500,'HTTP 500'),(400,'HTTP 400'),
+    ('offline','conexão'),('timeout','Timeout'),('empty','inválido'),('malformed','inválido'),
     ('incomplete','incompleta'),('refusal','recusou'),('wrong_id','Identificador'),('blank','Identificador')])
 def test_provider_errors_are_understandable(monkeypatch, session, failure, expected):
     session.observe([detection('こんにちは')])

@@ -69,6 +69,33 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -Demo
 
 Alternativa: `.\.venv\Scripts\python.exe -m gamelens.mvp_demo`.
 
+## Diagnosticar e testar a tradução real
+
+O painel **Diagnóstico da tradução** mostra a presença de `OPENAI_API_KEY`, o modelo configurado e a última tentativa desta abertura. **“Chave detectada” significa somente que a variável existe no processo**, inclusive se estiver vazia; não confirma autenticação, saldo nem acesso ao modelo. Se configurar a variável do Windows depois de abrir o app, feche e abra novamente para herdar o ambiente atualizado. Nunca exiba/envie a chave ou copie seu conteúdo para relatórios.
+
+Clique **Testar tradução** para enviar `こんにちは、旅人。村へようこそ。` ao **mesmo provedor, modelo e worker usados no jogo**. Esse teste funciona mesmo com captura parada ou tradução automática OFF; não entra no overlay nem no cache das frases do jogo. Usa a API e **pode gerar cobrança**. Nenhum teste é enviado ao abrir o aplicativo. O botão fica bloqueado enquanto há uma tentativa em andamento; o OCR continua funcionando. Mudanças de modelo/configuração ou Pause/Stop podem cancelar a tentativa; uma resposta cancelada não é apresentada como sucesso.
+
+O resultado mostra original, tradução, modelo realmente usado, tempo da tentativa (inclui retentativas se houver) e os tokens de entrada/saída/total **somente quando informados pela API**. Não há estimativa de custo. Um sucesso significa que esta resposta foi recebida e validada; não garante chamadas futuras nem qualidade linguística.
+
+Erros são classificados pelo HTTP e pelos códigos estruturados recebidos: chave ausente/vazia, autenticação, saldo/quota, limite temporário, modelo/acesso, permissão, timeout/conexão e resposta inválida. Um 429 sem código específico informa que a causa não foi identificada. O corpo bruto do erro e `error.message` não são exibidos nem registrados, pois podem repetir credenciais. Falhas não interrompem o OCR. Retentativas transitórias continuam limitadas a três; quota/gastos/autenticação/modelo e 429 não identificado não são reenviados automaticamente. Um teste explícito bem-sucedido permite retomar o provedor após corrigir acesso/quota. As categorias seguem a [documentação oficial OpenAI de erros](https://developers.openai.com/api/docs/guides/error-codes); contagens vêm de `usage`, conforme a [documentação oficial de tokens](https://developers.openai.com/api/docs/guides/token-counting).
+
+### Roteiro completo no Windows, com sua chave
+
+Abra YomiLens e a janela de teste existente. Selecione **Japonês** no demo e no OCR, deixe tradução e sobreposição ON e anote o modelo configurado; mantenha-o e mantenha os demais ajustes durante o roteiro. Selecione somente os textos, deixando os controles de fora. Use um desktop interativo, sem mover janelas ou executar outros testes de interface simultaneamente.
+
+| Verificação | Ação e resultado esperado |
+|---|---|
+| API real | Clique **Testar tradução** uma vez. Confira resultado Sucesso, tradução em português, modelo usado e tempo; tokens só se retornados. Qualquer erro mantém este passo como falha, sem trocar o modelo para contorná-lo. |
+| Sobre o original | No demo, use **Frase simples** e espere. A tradução deve cobrir a caixa japonesa com fundo escuro; a tabela deve manter o original japonês e a tradução portuguesa associados ao mesmo bloco. |
+| A atrasado após B | Espere uma frase A alcançar **Traduzindo** e clique **Próxima frase** para B antes da resposta. A resposta de A nunca pode aparecer sobre B; confira `TRANSLATION_DISCARDED_STALE` no log quando A já estava em voo. O cenário **Troca rápida A → B** também ajuda a exercitar estabilização. Se A não chegou a ser enviado, esse ensaio não comprovou descarte de resposta em voo. |
+| Letra por letra | Escolha **Letra por letra** (80 ms/caractere, seis caracteres). Acompanhe `TRANSLATION_REQUEST` no log e compare com os caracteres exibidos: com a estabilização padrão de 400 ms, essa animação curta deve enviar a frase estável, sem um pedido por caractere. A espera máxima existente de 1500 ms continua aplicável a animações mais longas. |
+| Cache | Espere uma frase A traduzir por completo, avance para outras frases e volte à mesma A com **Próxima frase**. A tradução deve reaparecer com status **Cache** e evento `CACHE_HIT`, sem um novo envio para A. O cenário **Repetir frase A → B → A** também serve quando a primeira tradução termina antes da reaparição. |
+| Texto removido | Clique **Mostrar / ocultar texto**. Depois do próximo OCR, as linhas e o overlay devem desaparecer. Mostrar novamente permite retomar; traduções anteriores podem vir do cache. |
+| Captura sem tradução | Com a frase estática e traduzida no overlay, a prévia e o original da tabela devem continuar japoneses. Espere: o contador de chamadas OCR fica estável e as imagens iguais ignoradas aumentam. Se a própria tradução entrar no OCR, este passo falhou. |
+| Cliques passando | Clique diretamente em uma caixa traduzida sobre o texto do demo. O contador **Cliques no texto** da janela de baixo deve aumentar, sem o overlay receber foco. O contador fica nos controles, fora da captura. |
+
+Registre apenas resultado, modelo, tempos, tokens fornecidos e eventuais mensagens sanitizadas. Não registre credenciais. Se havia blocos em **Erro** antes de corrigir a configuração/conta, use **Pause → Start** ou **OFF → ON** depois do teste bem-sucedido para tentar esses blocos novamente. O botão não reenvia por conta própria os blocos com erro. Estes passos com API real e a qualidade da tradução precisam ser validados na sua máquina; testes com transporte controlado ou texto marcado TESTE VISUAL não substituem essa validação.
+
 ## Usar
 
 1. Na janela de teste, escolha um idioma e o grupo correspondente nas Configurações do YomiLens. **Próxima frase** alterna falas e **Mostrar / ocultar texto** testa remoção. O seletor de cenários inclui frase simples, troca rápida A→B, letra por letra, três menus simultâneos e repetição A→B→A. O fundo fica estático.

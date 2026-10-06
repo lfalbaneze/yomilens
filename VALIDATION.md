@@ -2,6 +2,24 @@
 
 Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue e tradução OpenAI opcional por bloco, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`.
 
+## Quarta etapa: diagnóstico e teste explícito da tradução
+
+O código atual foi inspecionado antes da alteração. O botão **Testar tradução** passa pelo mesmo `TranslationSession.run` e `OpenAIProvider.translate` das frases do jogo, com o provedor/modelo configurados. Não há chamada ao abrir o app, nem mudanças automáticas de modelo. Diagnóstico de chave usa somente presença da variável; não afirma autenticação antes de uma resposta válida. A frase de teste não modifica os blocos/overlay/cache do jogo.
+
+**Validado automaticamente, sem API real:**
+
+- `python -m pytest -q --tb=short tests`: **94 testes passaram** (suíte MVP e helpers preservados). Cobrem presença da variável inclusive vazia, ausência de envio utilizável sem chave, botão/worker compartilhados, modelo capturado, bloqueio de cliques repetidos, resultado/tempo/tokens, tokens retornados mesmo em resposta incompleta, cancelamento por mudança de modelo e retomada do provedor após teste explícito bem-sucedido.
+- Transporte HTTPS controlado **somente nos testes** distingue autenticação, quota/créditos/gastos, rate limit, 429 não identificado, modelo/permissão, timeout/conexão e resposta inválida. Mensagens HTTP simuladas repetiam um marcador de credencial fictícia; esse marcador não apareceu no diagnóstico, resultados ou logs. Mensagens/corpos brutos da API não são repassados.
+- Teste com HTTP atrasado seguido de erro manteve capturas, reutilização OCR e timers Qt ativos. Os testes anteriores continuam conferindo A atrasado após B, animação letra por letra, espera máxima, cache e invalidação de resultados antigos.
+- `pip check`, `compileall` e `git diff --check` passaram; sem dependências novas. `ui-preview.png` mostra somente a própria interface parada, com variável removida do processo de teste, sem captura do desktop nem envio API; diagnóstico e aviso de cobrança foram conferidos visualmente.
+- Os atalhos principal e demo passaram novamente em `windows_shortcut.ps1` e `-Demo`, abrindo por `pythonw` e fechando apenas as janelas iniciadas pela verificação.
+- Smoke nativo de captura/OCR no monitor principal terminou em **timeout na fase inicial** (213 capturas, 127 OCR, sem alcançar a frase esperada). A causa não foi confirmada, e essa execução **não foi aprovada**. No segundo monitor, `python -m tests.mvp.windows_smoke --monitor 2` passou com os mesmos modelos/ajustes, origem negativa, troca/remoção, letra por letra, menus, repetição e Pause/Start/Stop. Tradução OFF, sem pedidos API.
+- `python -m tests.mvp.windows_multilingual --monitor 2` passou: OCR real em inglês, espanhol, francês, russo e árabe; overlay visível excluído do MSS, pixels originais intactos e uma inferência por imagem estática. Esse teste continua usando textos explicitamente marcados **TESTE VISUAL**, exclusivamente no teste.
+
+**Validado com a API real:** nada nesta execução. Nenhuma chamada real OpenAI foi feita, nenhuma credencial foi consultada/impressa pelo agente e nenhum resultado controlado foi declarado autenticação, tradução real ou validação linguística. O usuário configurará a variável e acionará o botão.
+
+**Ainda depende de teste manual no Windows:** sucesso e qualidade da tradução com a conta/modelo do usuário; o roteiro completo com respostas reais, especialmente A em voo quando B aparece; e cliques físicos atravessando o overlay. A janela existente ganhou **Cliques no texto** para dar uma resposta visível ao último teste. O [roteiro no README](README.md#roteiro-completo-no-windows-com-sua-chave) detalha os sete cenários, evidências e condições que não permitem considerá-los aprovados. DPI misto real, jogos comerciais e retângulos cruzando monitores continuam sem certificação.
+
 ## Terceira etapa: idiomas e sobreposição
 
 - **74 testes passaram** em `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py tests/test_overlay.py`: regressões, modelos de cada grupo, cache `auto`/`pt-BR`, configurações, coordenadas físicas negativas, flags de passagem de cliques/foco, ON/OFF/Pause, invalidação de OCR e respostas de tradução ao trocar idioma e recusa de exclusão pelo Windows sem perder a tradução na tabela.

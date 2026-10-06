@@ -7,12 +7,13 @@ import threading
 import time
 import uuid
 from PySide6.QtCore import QObject, Signal, QTimer
-from .core import Tracker, TranslationCache
-from .translator import OpenAIProvider, TranslationError, validate_response
+from .core import Tracker, TranslationCache, Job
+from .translator import OpenAIProvider, TranslationError, TranslationResult, validate_response
 
 
 logger = logging.getLogger('gamelens.mvp')
 MISSING_KEY = 'Tradução indisponível — configure uma API key.'
+TEST_PHRASE = 'こんにちは、旅人。村へようこそ。'
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class TranslationBatch:
     options: object
     provider: object
     cancel: threading.Event
+    diagnostic: bool = False
 
 
 class TranslationSession(QObject):
@@ -43,6 +45,8 @@ class TranslationSession(QObject):
         self.inbox = queue.Queue(maxsize=1)
         self.shutdown = threading.Event()
         self.thread = None
+        self.last_attempt = 'Nenhuma tentativa nesta abertura.'
+        self.test_result = {'state': 'Não executado', 'translation': '', 'model': '', 'elapsed': None, 'usage': {}}
         self.completed.connect(self.complete)
         self.timer = QTimer(self)
         self.timer.setInterval(50)
@@ -52,6 +56,29 @@ class TranslationSession(QObject):
     @property
     def blocks(self):
         return list(self.tracker.blocks.values())
+
+    @property
+    def key_detected(self):
+        # Diagnóstico de presença somente; não lê o conteúdo nem autentica.
+        return 'OPENAI_API_KEY' in os.environ
+
+    def submit(self, batch):
+        self.active_batch = batch
+        self.last_attempt = f'Em andamento ({"teste" if batch.diagnostic else "jogo"}) • modelo: {batch.options.model}'
+        self.inbox.put_nowait(batch)
+        if self.thread is None:
+            self.thread = threading.Thread(target=self.run, daemon=True, name='traducao-api')
+            self.thread.start()
+        self.changed.emit()
+
+    def test_translation(self):
+        if self.shutdown.is_set() or self.active_batch is not None:
+            return False
+        self.test_result = {'state': 'Em andamento', 'translation': '', 'model': self.options.model, 'elapsed': None, 'usage': {}}
+        job = Job(uuid.uuid4().hex, uuid.uuid4().hex, 0, TEST_PHRASE, (), 'test')
+        batch = TranslationBatch((job,), (job,), {}, self.options, self.provider, threading.Event(), diagnostic=True)
+        self.submit(batch)
+        return True
 
     @property
     def notice(self):
@@ -109,7 +136,7 @@ class TranslationSession(QObject):
             if revisions.get(block.id) != block.revision:
                 block.ocr_ms = (timings or {}).get('ocr_ms', 0)
                 block.capture_ms = (timings or {}).get('capture_ms', 0)
-        if self.active_batch and not any(self.tracker.current(j) for j in self.active_batch.jobs):
+        if self.active_batch and not self.active_batch.diagnostic and not any(self.tracker.current(j) for j in self.active_batch.jobs):
             self.active_batch.cancel.set()
         self.changed.emit()
 
@@ -144,11 +171,7 @@ class TranslationSession(QObject):
                 block.status = 'Traduzindo'
         if missing:
             batch = TranslationBatch(tuple(missing), tuple(unique.values()), keys, self.options, self.provider, threading.Event())
-            self.active_batch = batch
-            self.inbox.put_nowait(batch)
-            if self.thread is None:
-                self.thread = threading.Thread(target=self.run, daemon=True, name='traducao-api')
-                self.thread.start()
+            self.submit(batch)
         self.changed.emit()
 
     def run(self):
@@ -165,9 +188,10 @@ class TranslationSession(QObject):
                 # Valida o contrato mesmo para implementações futuras de TranslationProvider.
                 if not isinstance(result, dict):
                     raise TranslationError('Resposta de tradução inválida.')
-                result = validate_response({'translations': [{'id': k, 'text': v} for k, v in result.items()]}, batch.requests)
+                result = TranslationResult(validate_response({'translations': [{'id': k, 'text': v} for k, v in result.items()]}, batch.requests), getattr(result, 'usage', None))
             except TranslationError as exc:
-                result, message = None, str(exc)
+                # Uma resposta inválida pode ter consumido tokens: preservar usage sem aplicar texto.
+                result, message = TranslationResult({}, exc.usage), str(exc)
             except Exception:
                 result, message = None, 'Falha inesperada na tradução. O OCR continua funcionando.'
             elapsed = (time.perf_counter()-started)*1000
@@ -179,8 +203,20 @@ class TranslationSession(QObject):
             self.active_batch = None
         if self.shutdown.is_set():
             return
+        usage = getattr(result, 'usage', {})
+        if batch.cancel.is_set():
+            result, message = None, 'Tentativa cancelada; resposta não aplicada.'
+        outcome = message or 'Sucesso — resposta de tradução validada.'
+        self.last_attempt = f'{outcome} • modelo: {batch.options.model} • {elapsed:.2f} ms'
+        if batch.diagnostic:
+            if not message:
+                self.warning = ''
+            self.test_result = {'state': outcome, 'translation': result[batch.requests[0].block] if result is not None and not message else '',
+                                'model': batch.options.model, 'elapsed': elapsed, 'usage': usage}
+            logger.info('TRANSLATION_TEST_RESULT model=%s elapsed_ms=%.2f success=%s', batch.options.model, elapsed, int(not message))
+            self.changed.emit()
+            return
         values = {batch.keys[j.block]: result[j.block] for j in batch.requests} if result is not None and not message else {}
-        applied = False
         for job in batch.jobs:
             if not self.running or not self.options.translation_enabled or not self.tracker.current(job):
                 logger.info('TRANSLATION_DISCARDED_STALE block_id=%s revision_id=%s', job.block, job.revision)
@@ -202,9 +238,7 @@ class TranslationSession(QObject):
                 self.warning = ''
                 logger.info('TRANSLATION_COMPLETED block_id=%s revision_id=%s OCR: %.2f ms Translation: %.2f ms Total: %.2f ms',
                             job.block, job.revision, block.ocr_ms, elapsed, self.total_ms)
-            applied = True
-        if applied:
-            self.changed.emit()
+        self.changed.emit()
 
     def close(self):
         self.timer.stop()

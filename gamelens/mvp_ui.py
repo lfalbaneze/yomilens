@@ -8,10 +8,10 @@ from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QImage, QPen, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox, QGroupBox)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
-from .mvp_translation import TranslationSession
+from .mvp_translation import TranslationSession, TEST_PHRASE
 from .ocr import OCR_LANGUAGES
 from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
@@ -251,6 +251,26 @@ class MVPWindow(QMainWindow):
         self.options_label = QLabel()
         layout.addWidget(self.options_label)
         self.update_options_label()
+        diagnostic = QGroupBox('Diagnóstico da tradução')
+        diagnostic_layout = QVBoxLayout(diagnostic)
+        self.diagnostic_label = QLabel()
+        self.diagnostic_label.setWordWrap(True)
+        diagnostic_layout.addWidget(self.diagnostic_label)
+        test_row = QHBoxLayout()
+        self.test_translation_button = QPushButton('Testar tradução')
+        self.test_translation_button.clicked.connect(self.translation.test_translation)
+        test_row.addWidget(self.test_translation_button)
+        warning = QLabel('Usa o modelo configurado e chama a API: pode gerar cobrança. Só inicia ao clicar.\nRetentativas limitadas seguem o comportamento existente; o OCR continua funcionando.')
+        warning.setWordWrap(True)
+        test_row.addWidget(warning, 1)
+        diagnostic_layout.addLayout(test_row)
+        self.test_result_label = QLabel()
+        self.test_result_label.setWordWrap(True)
+        self.test_result_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.test_result_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        diagnostic_layout.addWidget(self.test_result_label)
+        layout.addWidget(diagnostic)
+        self.render_diagnostics()
         self.region_label = QLabel('Área: nenhuma. Selecione um retângulo sobre a tela.')
         layout.addWidget(self.region_label)
         self.preview = Preview()
@@ -424,6 +444,7 @@ class MVPWindow(QMainWindow):
         self.translation.observe(observation.detections, self.timings)
 
     def render_blocks(self):
+        self.render_diagnostics()
         self.render_overlay()
         self.translation_label.setText(self.translation.notice)
         self.translation_metrics_label.setText(f'Tradução: {self.translation.translation_ms:.2f} ms | Total: {self.translation.total_ms:.2f} ms (captura + OCR + espera + API)')
@@ -445,6 +466,19 @@ class MVPWindow(QMainWindow):
                 item.setToolTip(block.error or f'Área: {self.translation.tracker.session}\nBloco: {block.id}\nRevisão: {block.revision}')
                 self.table.setItem(row, col, item)
         self.table.resizeRowsToContents()
+
+    def render_diagnostics(self):
+        key = 'Chave OpenAI detectada' if self.translation.key_detected else 'Chave OpenAI não detectada'
+        self.diagnostic_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.diagnostic_label.setText(f'{key} (somente presença da variável; não confirma autenticação).\nModelo configurado: {self.options.model}\nÚltima tentativa: {self.translation.last_attempt}')
+        busy = self.translation.active_batch is not None
+        self.test_translation_button.setEnabled(not busy)
+        self.test_translation_button.setToolTip('Aguarde a tentativa atual terminar.' if busy else 'Traduz uma frase japonesa pela mesma API e worker do jogo.')
+        result = self.translation.test_result
+        elapsed = '—' if result['elapsed'] is None else f"{result['elapsed']:.2f} ms (inclui retentativas, se houver)"
+        names = {'input_tokens': 'entrada', 'output_tokens': 'saída', 'total_tokens': 'total'}
+        tokens = ', '.join(f'{names[k]}: {v}' for k, v in result['usage'].items()) or 'não informados pela API'
+        self.test_result_label.setText(f"Original: {TEST_PHRASE}\nTradução: {result['translation'] or '—'}\nResultado: {result['state']} • Modelo usado: {result['model'] or '—'}\nTempo da tentativa: {elapsed} • Tokens: {tokens}")
 
     def close_overlays(self):
         for overlay in self.overlays:

@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor, QPainter, QIcon
-from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox
+from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QLabel
 from .win32 import enable_dpi
 
 
@@ -34,6 +34,7 @@ class JapaneseSample(QWidget):
         self.step = 0
         self.typing = ''
         self.language_name = 'Japonês'
+        self.clicks = 0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.animate)
         layout = QVBoxLayout(self)
@@ -48,6 +49,8 @@ class JapaneseSample(QWidget):
         scenarios.addItems(['Frase simples', 'Troca rápida A → B', 'Letra por letra', 'Vários textos simultâneos', 'Repetir frase A → B → A'])
         scenarios.currentIndexChanged.connect(self.scenario)
         buttons.addWidget(scenarios)
+        self.click_label = QLabel('Cliques no texto: 0')
+        buttons.addWidget(self.click_label)
         layout.addLayout(buttons)
         languages = QComboBox()
         languages.addItems(SAMPLES)
@@ -101,6 +104,12 @@ class JapaneseSample(QWidget):
     def toggle_text(self):
         self.text_visible = not self.text_visible
         self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicks += 1
+            self.click_label.setText(f'Cliques no texto: {self.clicks}')
+        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)

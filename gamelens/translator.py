@@ -15,8 +15,57 @@ class TranslationProvider(Protocol):
 Provider = TranslationProvider  # Compatibilidade com a primeira etapa preservada.
 
 
+def token_usage(usage):
+    return {name: count for name, count in (usage if isinstance(usage, dict) else {}).items()
+            if name in ('input_tokens', 'output_tokens', 'total_tokens')
+            and type(count) is int and count >= 0}
+
+
 class TranslationError(Exception):
-    pass
+    def __init__(self, message, kind='invalid_response', retryable=False):
+        super().__init__(message)
+        self.kind, self.retryable = kind, retryable
+        self.usage = {}
+
+
+class TranslationResult(dict):
+    """Mantém o contrato por ID; usage contém somente contagens retornadas pela API."""
+    def __init__(self, translations, usage=None):
+        super().__init__(translations)
+        self.usage = token_usage(usage)
+
+
+def api_error(status, data):
+    # Nunca repassar error.message: o servidor pode repetir credenciais ou dados enviados.
+    detail = data.get('error', {}) if isinstance(data, dict) else {}
+    if not isinstance(detail, dict):
+        detail = {}
+    codes = (detail.get('code'), detail.get('type'))
+    if status == 401 or any(c in ('invalid_api_key', 'authentication_error') for c in codes):
+        return TranslationError('Autenticação recusada. Confira a chave OpenAI no seu Windows.', 'authentication')
+    if any(c in ('insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached', 'billing_not_active',
+                 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
+                 'organization_usage_limit_exceeded', 'usage_limit_exceeded') for c in codes):
+        return TranslationError('Saldo/quota ou limite de gastos atingido. Confira créditos e limites da conta OpenAI.', 'quota')
+    if any(c in ('model_not_found', 'model_not_available', 'model_access_denied') for c in codes):
+        return TranslationError('Modelo indisponível ou sem permissão. Confira o modelo configurado e o acesso da conta.', 'model')
+    if status == 403:
+        return TranslationError('Permissão recusada (HTTP 403). Confira as permissões do projeto e do modelo; não houve confirmação de autenticação.', 'permission')
+    if any(c in ('rate_limit_exceeded', 'rate_limit_error', 'slow_down') for c in codes):
+        return TranslationError('Limite temporário de requisições. Aguarde antes de tentar novamente.', 'rate_limit', True)
+    if status == 429:
+        return TranslationError('HTTP 429: a API não informou se a causa é quota ou limite temporário. Confira os limites da conta.', 'http_429')
+    if status in (500, 502, 503, 504):
+        return TranslationError(f'API indisponível temporariamente (HTTP {status}). Tente novamente mais tarde.', 'service', True)
+    return TranslationError(f'Requisição recusada pela API (HTTP {status}). Confira modelo e parâmetros.' if status else 'API retornou uma falha sem causa reconhecida.', 'api_error')
+
+
+def http_error(exc):
+    try:
+        data = json.loads(exc.read(8193))
+    except (ValueError, OSError, AttributeError, TypeError):
+        data = None
+    return api_error(exc.code, data)
 
 
 def validate_response(data, jobs):
@@ -45,24 +94,24 @@ class OpenAIProvider:
     def reserve(self, settings, stop, allowed):
         if self.attempts >= getattr(settings, 'requests_session', 100000):
             self.disabled = True
-            raise TranslationError('Limite de requisições desta sessão atingido. Pause e inicie uma nova sessão.')
+            raise TranslationError('Limite de requisições desta sessão atingido. Reinicie o aplicativo.', 'session_limit')
         while not stop.is_set():
             now = time.monotonic()
             while self.recent and now - self.recent[0] >= 60:
                 self.recent.popleft()
             if not allowed():
-                raise TranslationError('Janela associada sem foco; envio cancelado.')
+                raise TranslationError('Envio cancelado.', 'cancelled')
             if len(self.recent) < getattr(settings, 'requests_minute', 60):
                 self.recent.append(now)
                 self.attempts += 1
                 return
             stop.wait(.1)
-        raise TranslationError('Envio cancelado.')
+        raise TranslationError('Envio cancelado.', 'cancelled')
 
     def translate(self, jobs, settings, stop, allowed):
         key = os.environ.get('OPENAI_API_KEY', '').strip()
         if not key:
-            raise TranslationError('Sem OPENAI_API_KEY: tradução indisponível; OCR local continua disponível.')
+            raise TranslationError('Sem OPENAI_API_KEY válida no ambiente: chave ausente ou vazia; OCR local continua disponível.', 'missing_key')
         schema = {'type': 'object', 'properties': {'translations': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'string', 'enum': [j.block for j in jobs]}, 'text': {'type': 'string'}}, 'required': ['id', 'text'], 'additionalProperties': False}}}, 'required': ['translations'], 'additionalProperties': False}
         payload = {
             'model': settings.model, 'store': False, 'max_output_tokens': 4096,
@@ -72,8 +121,9 @@ class OpenAIProvider:
         }
         req = request.Request('https://api.openai.com/v1/responses', data=json.dumps(payload).encode('utf-8'), headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'})
         for attempt in range(3):
+            usage = {}
             if stop.is_set() or not allowed():
-                raise TranslationError('Envio cancelado.')
+                raise TranslationError('Envio cancelado.', 'cancelled')
             self.reserve(settings, stop, allowed)
             try:
                 with request.urlopen(req, timeout=12) as response:
@@ -81,27 +131,34 @@ class OpenAIProvider:
                 if len(raw) > 1_000_000:
                     raise TranslationError('Resposta excedeu o limite permitido.')
                 data = json.loads(raw)
+                usage = token_usage(data.get('usage')) if isinstance(data, dict) else {}
+                if isinstance(data, dict) and data.get('status') == 'failed':
+                    raise api_error(None, data)
                 if not isinstance(data, dict) or data.get('status') != 'completed':
                     raise TranslationError('API retornou resposta incompleta.')
                 if any(c.get('type') == 'refusal' for o in data.get('output', []) if isinstance(o, dict) for c in o.get('content', []) if isinstance(c, dict)):
                     raise TranslationError('O modelo recusou a tradução deste conteúdo.')
                 output = ''.join(c['text'] for o in data.get('output', []) if o.get('type') == 'message' for c in o.get('content', []) if c.get('type') == 'output_text')
-                return validate_response(json.loads(output), jobs)
+                translations = validate_response(json.loads(output), jobs)
+                self.disabled = False  # Um teste explícito bem-sucedido permite retomar após corrigir acesso/quota.
+                return TranslationResult(translations, usage)
+            except TranslationError as exc:
+                exc.usage = usage
+                raise
             except error.HTTPError as exc:
-                if exc.code in (401, 403):
+                failure = http_error(exc)
+                if not failure.retryable:
                     self.disabled = True
-                    raise TranslationError('Autenticação recusada. Confira a chave e o acesso ao modelo.') from None
-                if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
-                    if exc.code not in (429, 500, 502, 503, 504):
-                        self.disabled = True
-                    if exc.code == 429:
-                        raise TranslationError('Limite da API ou saldo atingido (HTTP 429). Confira quota e cobrança.') from None
-                    raise TranslationError(f'API indisponível (HTTP {exc.code}). Verifique modelo e conexão.') from None
-            except (error.URLError, TimeoutError, socket.timeout):
+                if not failure.retryable or attempt == 2:
+                    raise failure from None
+            except (error.URLError, TimeoutError, socket.timeout) as exc:
                 if attempt == 2:
-                    raise TranslationError('Sem conexão ou timeout na API.') from None
+                    timeout = isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(getattr(exc, 'reason', None), (TimeoutError, socket.timeout))
+                    raise TranslationError('Timeout na API. Tente novamente.' if timeout else 'Falha de conexão com a API. Verifique a rede.', 'timeout' if timeout else 'connection') from None
             except (ValueError, KeyError, TypeError, AttributeError):
-                raise TranslationError('API retornou conteúdo inválido.') from None
+                failure = TranslationError('API retornou conteúdo inválido.')
+                failure.usage = usage
+                raise failure from None
             if stop.wait(2 ** attempt):
-                raise TranslationError('Envio cancelado.')
+                raise TranslationError('Envio cancelado.', 'cancelled')
         raise TranslationError('Falha de tradução.')
