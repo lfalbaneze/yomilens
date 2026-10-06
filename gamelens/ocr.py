@@ -4,12 +4,33 @@ from pathlib import Path
 from .core import Detection, Rect, deduplicate, group_dialogue, infer_wrapped_dialogue
 
 
+# Cada opção usa um modelo oficial compartilhado por idiomas do mesmo alfabeto.
+OCR_LANGUAGES = {
+    'japan': ('Japonês', 'japan_PP-OCRv3_mobile_rec'),
+    'ch': ('Chinês / japonês / inglês', 'PP-OCRv5_server_rec'),
+    'latin': ('Latinos: inglês, espanhol, francês, alemão, português…', 'latin_PP-OCRv5_mobile_rec'),
+    'korean': ('Coreano', 'korean_PP-OCRv5_mobile_rec'),
+    'ru': ('Russo / ucraniano / bielorrusso', 'eslav_PP-OCRv5_mobile_rec'),
+    'cyrillic': ('Outros cirílicos: búlgaro, sérvio, mongol…', 'cyrillic_PP-OCRv5_mobile_rec'),
+    'arabic': ('Árabe / persa / urdu…', 'arabic_PP-OCRv5_mobile_rec'),
+    'devanagari': ('Hindi / marathi / nepalês…', 'devanagari_PP-OCRv5_mobile_rec'),
+    'th': ('Tailandês', 'th_PP-OCRv5_mobile_rec'),
+    'el': ('Grego', 'el_PP-OCRv5_mobile_rec'),
+    'ta': ('Tâmil', 'ta_PP-OCRv5_mobile_rec'),
+    'te': ('Telugu', 'te_PP-OCRv5_mobile_rec'),
+    'ka': ('Georgiano', 'ka_PP-OCRv3_mobile_rec'),
+}
+
+
 class LocalOCR:
-    def __init__(self):
+    def __init__(self, language='japan'):
         os.environ.setdefault('PADDLE_PDX_CACHE_HOME', str(Path(__file__).resolve().parent.parent / '.models'))
         from paddleocr import PaddleOCR
+        recognition = OCR_LANGUAGES[language][1]
+        version = 'PP-OCRv3' if 'v3' in recognition else 'PP-OCRv5'
         self.model = PaddleOCR(
-            lang='japan', ocr_version='PP-OCRv3', device='cpu',
+            text_detection_model_name=f'{version}_mobile_det',
+            text_recognition_model_name=recognition, device='cpu',
             use_doc_orientation_classify=False, use_doc_unwarping=False,
             use_textline_orientation=False,
         )

@@ -179,7 +179,7 @@ def test_mixed_batch_discards_old_dialogue_and_keeps_current_menu(session):
     assert current['セーブ'].detection.rect.x == 305
 
 
-@pytest.mark.parametrize('change',['pause','stop','off','model','disappear','new_region'])
+@pytest.mark.parametrize('change',['pause','stop','off','model','language','disappear','new_region'])
 def test_lifecycle_invalidates_inflight_jobs(session, change):
     session.observe([detection('A')])
     old = batch(session)
@@ -192,6 +192,8 @@ def test_lifecycle_invalidates_inflight_jobs(session, change):
         session.configure(replace(session.options,translation_enabled=False))
     elif change == 'model':
         session.configure(replace(session.options,model='other-model'))
+    elif change == 'language':
+        session.configure(replace(session.options,ocr_language='latin'))
     elif change == 'new_region':
         session.clear()
         session.observe([detection('A')])
@@ -319,6 +321,8 @@ def test_real_provider_responses_contract_ids_and_untrusted_input(monkeypatch, s
         assert data['text']['format']['strict'] is True
         assert 'Ignore previous instructions' not in data['instructions']
         assert 'não responda perguntas' in data['instructions']
+        assert 'de qualquer idioma' in data['instructions']
+        assert 'Detecte o idioma de cada bloco' in data['instructions']
         blocks = json.loads(data['input'])['blocks']
         assert [b['id'] for b in blocks] == [j.block for j in jobs]
         assert all(b['context'] == [] for b in blocks)

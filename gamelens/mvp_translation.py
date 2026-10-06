@@ -59,7 +59,7 @@ class TranslationSession(QObject):
             return 'Tradução OFF — captura e OCR continuam funcionando.'
         if not os.environ.get('OPENAI_API_KEY', '').strip():
             return MISSING_KEY
-        return self.warning or 'Tradução ON — japonês → português brasileiro. Somente texto é enviado à OpenAI.'
+        return self.warning or 'Tradução ON — idioma automático → português brasileiro. Somente texto é enviado à OpenAI.'
 
     def invalidate(self):
         self.tracker.session = uuid.uuid4().hex
@@ -87,8 +87,8 @@ class TranslationSession(QObject):
         self.changed.emit()
 
     def configure(self, options):
-        reset = (options.model, options.translation_enabled) != (self.options.model, self.options.translation_enabled)
-        model_changed = options.model != self.options.model
+        reset = (options.model, options.translation_enabled, options.ocr_language) != (self.options.model, self.options.translation_enabled, self.options.ocr_language)
+        model_changed = (options.model, options.ocr_language) != (self.options.model, self.options.ocr_language)
         self.options = options
         self.tracker.stable = options.stable_ms/1000
         if reset:

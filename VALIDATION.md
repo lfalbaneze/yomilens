@@ -1,6 +1,21 @@
 ﻿# Validação do MVP — 6 de outubro de 2026
 
-Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR e tradução OpenAI opcional por bloco, sem overlay. A documentação antiga foi preservada em `docs/previous-version/`.
+Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue e tradução OpenAI opcional por bloco, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`.
+
+## Terceira etapa: idiomas e sobreposição
+
+- **74 testes passaram** em `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py tests/test_overlay.py`: regressões, modelos de cada grupo, cache `auto`/`pt-BR`, configurações, coordenadas físicas negativas, flags de passagem de cliques/foco, ON/OFF/Pause, invalidação de OCR e respostas de tradução ao trocar idioma e recusa de exclusão pelo Windows sem perder a tradução na tabela.
+- `python -m tests.mvp.windows_multilingual --overlay-preview overlay-preview.png` passou isoladamente com **MSS/PaddleOCR/Qt reais** para inglês, espanhol, francês, russo e árabe. Cada frase estática gerou uma inferência, depois reutilizada; o overlay permaneceu visível e os pixels capturados eram exatamente iguais aos originais. O probe anterior também recuperou três cores originais por trás de um overlay magenta opaco, sem pixels magenta ou pretos na captura.
+- Duas tentativas anteriores falharam na estabilidade dos pixels. Uma captura mostrou conteúdo de outras janelas; a outra mudou durante a apresentação do overlay. Não foi determinada uma causa única e nenhuma delas foi marcada como aprovação. A repetição isolada passou todos os cinco idiomas. Interferência de outras janelas pode invalidar estes testes; não há certificação de toda combinação de driver/jogo/desktop.
+- `python -m tests.mvp.windows_smoke --preview ui-preview.png` passou novamente: japonês real, troca/remoção, letra por letra, menus, repetição e Pause/Start/Stop; tradução OFF, sem pedidos API.
+- `python -m tests.mvp.windows_multilingual --monitor 2` também passou nos cinco idiomas, com origem negativa e overlay visível no segundo monitor; não foi testado DPI misto real nem uma seleção cruzando monitores.
+- `pip check` e `compileall` passaram. As prévias da própria interface, configurações e overlay foram conferidas; nenhuma dependência nova.
+- Os atalhos principal e demo passaram novamente no teste nativo `windows_shortcut.ps1`, usando `pythonw` e fechando somente as janelas iniciadas pelo teste.
+- A tradução agora pede detecção automática da origem **por bloco**. O idioma/grupo do **OCR é selecionado manualmente** em Configurações, usando modelos oficiais; japonês continua como padrão. Modelos latinos, eslavos e árabes foram baixados e usados nesta máquina, além do japonês já existente. Os outros grupos tiveram nomes e parâmetros conferidos, mas não foram todos executados com inferência real.
+- A sobreposição cobre a caixa original com fundo escuro opaco, ajusta a fonte e pode expandir para espaço livre sem colisão. Se não couber, avisa e preserva a tradução na tabela. Não tenta reconstruir o fundo do jogo. OFF/Pause/Stop e troca de área/idioma removem o overlay; recusas de `WDA_EXCLUDEFROMCAPTURE` fecham-no para evitar realimentação do OCR.
+- `overlay-preview.png` mostra **texto explicitamente marcado como TESTE VISUAL**. Só o teste preenche esses blocos: nenhuma tradução fictícia entra no programa. Não havia chave API disponível e **a tradução real pela OpenAI continua sem validação linguística**.
+
+Os registros das etapas anteriores abaixo descrevem o estado em que foram executados.
 
 ## Segunda etapa: tradução por bloco
 
@@ -66,6 +81,6 @@ Para o recorte de teste de aproximadamente 954×190 pixels, foram observadas cap
 - OCR é acionado por mudança de pixels. Fundo animado pode exigir novas leituras mesmo se o texto continuar igual; não há heurística avançada de movimento neste MVP.
 - Baixa confiança é exibida para diagnóstico. Não há garantia de precisão em fontes estilizadas/pequenas ou japonês vertical.
 - Uma operação nativa de OCR já iniciada não é abortada imediatamente por Pause/Stop; entregas antigas são descartadas e novas capturas ficam suspensas.
-- Não foi implementada validação avançada de exclusão da própria janela. O painel tenta WDA_EXCLUDEFROMCAPTURE e avisa se houver falha; mova-o para fora do recorte se necessário.
+- Painel e overlay usam WDA_EXCLUDEFROMCAPTURE; os testes da terceira etapa verificam a exclusão empiricamente com MSS. O aplicativo não executa esse probe automaticamente a cada Start. Se a chamada Win32 recusar, o overlay fecha e o painel avisa; mova o painel para fora do recorte se necessário.
 
 O projeto começou sem repositório Git e sem instruções AGENTS.md locais. Código anterior e documentos foram preservados; a entrada atual e a suíte padrão foram direcionadas ao MVP. O nome atual da aplicação é YomiLens; o pacote Python `gamelens` foi mantido para preservar os comandos e imports existentes.

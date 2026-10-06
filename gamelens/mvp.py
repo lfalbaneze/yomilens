@@ -8,7 +8,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 from .core import Rect
-from .ocr import LocalOCR
+from .ocr import LocalOCR, OCR_LANGUAGES
 
 
 logger = logging.getLogger('gamelens.mvp')
@@ -21,6 +21,16 @@ class MVPOptions:
     translation_enabled: bool = True
     model: str = 'gpt-4.1-mini'
     stable_ms: int = 400
+    ocr_language: str = 'japan'
+    overlay_enabled: bool = True
+
+    @property
+    def source(self):
+        return 'auto'
+
+    @property
+    def target(self):
+        return 'pt-BR'
 
     @property
     def provider(self):
@@ -42,6 +52,10 @@ class MVPOptions:
             raise ValueError('Informe um identificador de modelo válido.')
         if type(self.stable_ms) is not int or not 100 <= self.stable_ms <= 1500:
             raise ValueError('A estabilização precisa estar entre 100 e 1500 ms.')
+        if not isinstance(self.ocr_language, str) or self.ocr_language not in OCR_LANGUAGES:
+            raise ValueError('Escolha um idioma/grupo OCR disponível.')
+        if type(self.overlay_enabled) is not bool:
+            raise ValueError('Sobreposição deve ser ON ou OFF.')
         return self
 
     @classmethod
@@ -120,6 +134,17 @@ class OCRSession(QObject):
         self.epoch = 0
         self.shutdown = False
         self.thread = None
+        self.language = 'japan'
+
+    def set_language(self, language):
+        if language not in OCR_LANGUAGES:
+            raise ValueError('Idioma OCR inválido.')
+        with self.condition:
+            if language != self.language:
+                self.language = language
+                self.generation += 1
+                self.epoch += 1
+                self.condition.notify_all()
 
     def start(self, region):
         if not region.valid() or region.w < 8 or region.h < 8:
@@ -171,6 +196,7 @@ class OCRSession(QObject):
             factory = self.capture_factory or mss.MSS
             processor = None
             active_epoch = -1
+            active_language = None
             delivered_generation = -1
             captures = calls = skipped = 0
             with factory() as capture:
@@ -179,10 +205,12 @@ class OCRSession(QObject):
                         self.condition.wait_for(lambda: self.shutdown or self.state == 'running')
                         if self.shutdown:
                             return
-                        generation, region, epoch = self.generation, self.region, self.epoch
-                    if processor is None:
-                        self.status.emit(generation, 'Carregando modelos japoneses locais...')
-                        processor = FrameProcessor(self.ocr_factory())
+                        generation, region, epoch, language = self.generation, self.region, self.epoch, self.language
+                    if processor is None or active_language != language:
+                        self.status.emit(generation, 'Carregando modelo OCR local: '+OCR_LANGUAGES[language][0])
+                        ocr = self.ocr_factory(language) if self.ocr_factory is LocalOCR else self.ocr_factory()
+                        processor = FrameProcessor(ocr)
+                        active_language = language
                     if epoch != active_epoch:
                         processor = FrameProcessor(processor.ocr)
                         active_epoch = epoch
@@ -195,7 +223,7 @@ class OCRSession(QObject):
                     capture_ms = (time.perf_counter()-started)*1000
                     if not self.current(generation):
                         continue
-                    self.status.emit(generation, 'Reconhecendo texto japonês')
+                    self.status.emit(generation, 'Reconhecendo texto')
                     observation = processor.process(image, region)
                     captures += 1
                     if observation.image_changed:

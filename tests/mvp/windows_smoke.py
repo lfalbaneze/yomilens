@@ -135,11 +135,12 @@ def main():
                 window.grab().save(args.preview)
             window.stop()
             assert window.preview.image is None and window.table.rowCount() == 0
-            forbidden = ('gamelens.engine','gamelens.ui','gamelens.overlay')
+            forbidden = ('gamelens.engine','gamelens.ui')
             assert not any(name in sys.modules for name in forbidden)
             if not args.translate:
                 assert window.translation.thread is None
-            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.')+' Sem overlay.')
+            assert not window.overlays
+            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.'))
     timer = QTimer()
     def guarded_check():
         try:

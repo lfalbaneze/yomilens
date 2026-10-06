@@ -1,4 +1,4 @@
-"""Seleção única e painel de inspeção OCR. Caixas ficam na prévia, não sobre o jogo."""
+"""Seleção única, inspeção OCR e tradução sobre as caixas originais."""
 import ctypes
 from dataclasses import replace
 from ctypes import wintypes
@@ -8,10 +8,12 @@ from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QImage, QPen, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
 from .mvp_translation import TranslationSession
+from .ocr import OCR_LANGUAGES
+from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
 
 
@@ -37,7 +39,7 @@ class SelectionPanel(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(10, 20, 30, 55))
         p.setPen(QColor('white'))
-        p.drawText(20, 30, 'Arraste uma área para OCR japonês. Esc cancela.')
+        p.drawText(20, 30, 'Arraste uma área para reconhecer e traduzir. Esc cancela.')
         if self.controller.anchor is not None:
             rect = between(self.controller.anchor, self.controller.pointer).local(self.monitor, self.devicePixelRatioF())
             p.setPen(QPen(QColor('#38d9a9'), 2))
@@ -150,7 +152,12 @@ class SettingsDialog(QDialog):
         self.confidence.setValue(options.confidence_percent)
         form.addRow('Confiança mínima para exibir', self.confidence)
         form.addRow(QLabel('0% mostra todos os resultados para diagnóstico.\nValores maiores escondem texto e caixas de baixa confiança.'))
-        form.addRow('Idioma origem', QLabel('Japonês (ja)'))
+        self.language = QComboBox()
+        for code, (label, _) in OCR_LANGUAGES.items():
+            self.language.addItem(label, code)
+        self.language.setCurrentIndex(self.language.findData(options.ocr_language))
+        form.addRow('Idioma / grupo do OCR', self.language)
+        form.addRow(QLabel('A tradução detecta o idioma automaticamente.\nEscolha o grupo de escrita do jogo para o OCR local.\nUm novo grupo baixa seu modelo na primeira utilização.'))
         form.addRow('Idioma destino', QLabel('Português brasileiro (pt-BR)'))
         self.model = QLineEdit(options.model)
         self.model.setMaxLength(200)
@@ -165,6 +172,9 @@ class SettingsDialog(QDialog):
         self.enabled = QCheckBox('Tradução ON')
         self.enabled.setChecked(options.translation_enabled)
         form.addRow('Tradução', self.enabled)
+        self.overlay = QCheckBox('Mostrar por cima do texto original')
+        self.overlay.setChecked(options.overlay_enabled)
+        form.addRow('Sobreposição', self.overlay)
         form.addRow(QLabel('Chave: variável OPENAI_API_KEY. Consulte o README.\nA API recebe somente texto e pode gerar cobrança.'))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText('Salvar')
@@ -182,10 +192,13 @@ class SettingsDialog(QDialog):
         self.model.setText(defaults.model)
         self.stable.setValue(defaults.stable_ms)
         self.enabled.setChecked(defaults.translation_enabled)
+        self.language.setCurrentIndex(self.language.findData(defaults.ocr_language))
+        self.overlay.setChecked(defaults.overlay_enabled)
 
     def options(self):
         return MVPOptions(self.interval.value(), self.confidence.value(), self.enabled.isChecked(),
-                          self.model.text().strip(), self.stable.value()).validate()
+                          self.model.text().strip(), self.stable.value(),
+                          self.language.currentData(), self.overlay.isChecked()).validate()
 
 
 class MVPWindow(QMainWindow):
@@ -193,7 +206,7 @@ class MVPWindow(QMainWindow):
 
     def __init__(self, session=None, settings_path=None, provider=None):
         super().__init__()
-        self.setWindowTitle('YomiLens — Japonês → Português brasileiro')
+        self.setWindowTitle('YomiLens — Tradução de jogos → Português brasileiro')
         self.resize(1280, 800)
         self.region = None
         self.selection = None
@@ -206,14 +219,17 @@ class MVPWindow(QMainWindow):
             self.options = MVPOptions()
             configuration_error = 'Configuração inválida ou inacessível. Usando valores padrão; abra Configurações para corrigir.'
         self.session.interval = self.options.interval_ms/1000
+        self.session.set_language(self.options.ocr_language)
         self.translation = TranslationSession(self.options, provider, self)
+        self.overlays = []
+        self.overlay_error = ''
         self.last_observation = None
         self.signature = None
         self.timings = {}
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.addWidget(QLabel('OCR japonês local • Uma única região • Tradução pt-BR por OpenAI'))
+        layout.addWidget(QLabel('OCR multilíngue local • Uma única região • Tradução pt-BR sobre o original'))
         buttons = QHBoxLayout()
         self.select_button = QPushButton('Selecionar área')
         self.start_button = QPushButton('Start')
@@ -222,12 +238,16 @@ class MVPWindow(QMainWindow):
         self.settings_button = QPushButton('Configurações')
         self.translation_button = QPushButton()
         self.translation_button.setCheckable(True)
+        self.overlay_button = QPushButton()
+        self.overlay_button.setCheckable(True)
         for button, callback in [(self.select_button,self.select_area),(self.start_button,self.start),(self.pause_button,self.pause),(self.stop_button,self.stop),(self.settings_button,self.configure)]:
             buttons.addWidget(button)
             button.clicked.connect(callback)
         layout.addLayout(buttons)
         buttons.addWidget(self.translation_button)
         self.translation_button.clicked.connect(self.toggle_translation)
+        buttons.addWidget(self.overlay_button)
+        self.overlay_button.clicked.connect(self.toggle_overlay)
         self.options_label = QLabel()
         layout.addWidget(self.options_label)
         self.update_options_label()
@@ -236,7 +256,7 @@ class MVPWindow(QMainWindow):
         self.preview = Preview()
         layout.addWidget(self.preview, 2)
         self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(['#', 'Original japonês', 'Confiança OCR', 'Caixa no recorte (x, y, w, h)', 'Caixa no desktop (x, y, w, h)', 'Tradução pt-BR', 'Status', 'ID'])
+        self.table.setHorizontalHeaderLabels(['#', 'Texto original', 'Confiança OCR', 'Caixa no recorte (x, y, w, h)', 'Caixa no desktop (x, y, w, h)', 'Tradução pt-BR', 'Status', 'ID'])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
@@ -253,6 +273,9 @@ class MVPWindow(QMainWindow):
         self.translation_label = QLabel(self.translation.notice)
         self.translation_label.setWordWrap(True)
         layout.addWidget(self.translation_label)
+        self.overlay_label = QLabel('Sobreposição pronta. A tradução aparece nas caixas do texto original.')
+        self.overlay_label.setWordWrap(True)
+        layout.addWidget(self.overlay_label)
         self.metrics_label = QLabel('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
         layout.addWidget(self.metrics_label)
         self.translation_metrics_label = QLabel('Tradução: — | Total: —')
@@ -278,9 +301,20 @@ class MVPWindow(QMainWindow):
         self.stop_button.setEnabled(self.session.state != 'stopped' or self.table.rowCount() > 0)
 
     def update_options_label(self):
-        self.options_label.setText(f'Intervalo: {self.options.interval_ms} ms • Confiança mínima: {self.options.confidence_percent}% • Estabilização: {self.options.stable_ms} ms • Modelo: {self.options.model}')
+        self.options_label.setText(f'OCR: {OCR_LANGUAGES[self.options.ocr_language][0]} • Intervalo: {self.options.interval_ms} ms • Confiança: {self.options.confidence_percent}% • Estabilização: {self.options.stable_ms} ms • Modelo: {self.options.model}')
+        self.options_label.setWordWrap(True)
         self.translation_button.setChecked(self.options.translation_enabled)
         self.translation_button.setText('Tradução: ON' if self.options.translation_enabled else 'Tradução: OFF')
+        self.overlay_button.setChecked(self.options.overlay_enabled)
+        self.overlay_button.setText('Sobreposição: ON' if self.options.overlay_enabled else 'Sobreposição: OFF')
+        self.options_label.setToolTip('OCR: '+OCR_LANGUAGES[self.options.ocr_language][0])
+
+    def toggle_overlay(self):
+        try:
+            self.apply_options(replace(self.options, overlay_enabled=self.overlay_button.isChecked()))
+        except (ValueError, OSError) as exc:
+            self.update_options_label()
+            QMessageBox.warning(self, 'Configurações', f'Não foi possível salvar: {exc}')
 
     def toggle_translation(self):
         try:
@@ -291,7 +325,11 @@ class MVPWindow(QMainWindow):
 
     def apply_options(self, options):
         options.save(self.settings_path)
+        language_changed = options.ocr_language != self.options.ocr_language
         self.options = options
+        if language_changed:
+            self.clear_results()
+            self.session.set_language(options.ocr_language)
         self.translation.configure(options)
         with self.session.condition:
             self.session.interval = options.interval_ms/1000
@@ -347,7 +385,7 @@ class MVPWindow(QMainWindow):
         try:
             self.session.start(self.region)
             self.translation.set_running(True)
-            self.status_label.setText('Iniciando captura + OCR japonês...')
+            self.status_label.setText('Iniciando captura + OCR...')
         except (ValueError, RuntimeError) as exc:
             self.status_label.setText(str(exc))
         self.update_buttons()
@@ -386,6 +424,7 @@ class MVPWindow(QMainWindow):
         self.translation.observe(observation.detections, self.timings)
 
     def render_blocks(self):
+        self.render_overlay()
         self.translation_label.setText(self.translation.notice)
         self.translation_metrics_label.setText(f'Tradução: {self.translation.translation_ms:.2f} ms | Total: {self.translation.total_ms:.2f} ms (captura + OCR + espera + API)')
         blocks = self.translation.blocks
@@ -407,6 +446,48 @@ class MVPWindow(QMainWindow):
                 self.table.setItem(row, col, item)
         self.table.resizeRowsToContents()
 
+    def close_overlays(self):
+        for overlay in self.overlays:
+            overlay.close()
+        self.overlays.clear()
+
+    def render_overlay(self):
+        blocks = [(b.detection.rect, b.translation) for b in self.translation.blocks if b.translation]
+        if not (self.translation.running and self.options.translation_enabled and self.options.overlay_enabled and self.region and blocks):
+            self.close_overlays()
+            if not self.overlay_error:
+                self.overlay_label.setText('Sobreposição OFF — traduções disponíveis na tabela.' if not self.options.overlay_enabled else 'Sobreposição aguardando acompanhamento ativo e textos traduzidos.')
+            return
+        if self.overlay_error:
+            return
+        try:
+            if not self.overlays:
+                import mss
+                with mss.MSS() as capture:
+                    monitors = [Rect(m['left'], m['top'], m['width'], m['height']) for m in capture.monitors[1:]]
+                for monitor in monitors:
+                    x, y = max(monitor.x, self.region.x), max(monitor.y, self.region.y)
+                    right = min(monitor.x+monitor.w, self.region.x+self.region.w)
+                    bottom = min(monitor.y+monitor.h, self.region.y+self.region.h)
+                    if right > x and bottom > y:
+                        overlay = Overlay(Rect(x, y, right-x, bottom-y))
+                        overlay.overflow.connect(self.on_overlay_overflow)
+                        self.overlays.append(overlay)
+            for overlay in self.overlays:
+                visible = [(r, text) for r, text in blocks if r.intersection(overlay.monitor) > 0]
+                overlay.set_blocks(visible)
+                overlay.setVisible(bool(visible))
+        except Exception as exc:
+            self.close_overlays()
+            self.overlay_error = f'Sobreposição indisponível ({type(exc).__name__}). A tradução continua na tabela. Reinicie para tentar novamente.'
+            self.overlay_label.setText(self.overlay_error)
+            logging.getLogger('gamelens.mvp').error('OVERLAY_ERROR error=%s', type(exc).__name__)
+
+    def on_overlay_overflow(self, count):
+        if not self.overlay_error:
+            total = sum(max(0, o.last_overflow) for o in self.overlays)
+            self.overlay_label.setText(f'{total} tradução(ões) sem espaço na sobreposição; veja a tabela ou selecione uma área maior.' if total else 'Tradução sobre o original • Cliques passam para o jogo • Overlay excluído do OCR')
+
     def on_metrics(self, generation, timings):
         if self.session.current(generation):
             self.timings = timings
@@ -424,6 +505,7 @@ class MVPWindow(QMainWindow):
             self.update_buttons()
 
     def closeEvent(self, event):
+        self.close_overlays()
         self.session.close()
         self.translation.close()
         if self.selection:

@@ -1,1 +1,1 @@
-"""YomiLens: captura e OCR japonês com tradução pt-BR opcional."""
+"""YomiLens: captura de uma região, OCR multilíngue e tradução sobre o original."""

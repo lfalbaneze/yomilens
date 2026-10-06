@@ -1,10 +1,23 @@
 import copy
 import uuid
+from dataclasses import dataclass
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QTextLayout, QTextOption
 from PySide6.QtWidgets import QWidget
 from .core import Rect, Region
 from .win32 import exclude, position
+
+
+@dataclass(frozen=True)
+class OverlayStyle:
+    font: str = 'Segoe UI'
+    font_size: int = 24
+    min_font: int = 10
+    margin: int = 3
+    background: str = '#161b22'
+    foreground: str = '#ffffff'
+    opacity: int = 255
+    outline: int = 0
 
 
 def qrect(r):
@@ -53,20 +66,26 @@ def fit_text(text, rect, obstacles, bounds, settings):
 class Overlay(QWidget):
     overflow = Signal(int)
 
-    def __init__(self, monitor, settings):
+    def __init__(self, monitor, settings=None):
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus
         super().__init__(None, flags)
-        self.setWindowTitle('GameLens — Sobreposição')
+        self.setWindowTitle('YomiLens — Sobreposição')
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.monitor, self.settings = monitor, settings
+        self.monitor, self.settings = monitor, settings or OverlayStyle()
         self.blocks, self.probe = [], False
         self.last_overflow = -1
         self.show()
         position(self.winId(), monitor)
-        exclude(self.winId())
+        try:
+            exclude(self.winId())
+        except OSError:
+            self.close()
+            raise
 
     def set_blocks(self, blocks):
+        if blocks == self.blocks:
+            return
         self.blocks = blocks
         self.update()
 
