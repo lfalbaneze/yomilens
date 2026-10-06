@@ -2,6 +2,12 @@
 
 Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue, tradução Ollama local por padrão e OpenAI como opção paga explícita, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`. As etapas abaixo preservam o histórico; o comportamento atual está na sexta etapa.
 
+## Ajuste após a foto do jogo: fonte do overlay
+
+A fonte local do overlay estava limitada a 24 pixels mesmo quando a caixa do diálogo era muito maior. Agora o teto é 64, limitado pela altura disponível; o ajuste de texto existente continua reduzindo menus/textos longos e respeitando colisões. **123 testes passaram** na regressão completa, incluindo uma caixa alta que usa fonte maior que 24 e um menu pequeno que continua cabendo. Renderização da própria janela Qt nativa, com texto sintético explicitamente visual, confirmou fonte legível e fundo opaco. Não houve captura do desktop nem chamada de tradução nesse ensaio; uma primeira prévia offscreen apresentou glifos ausentes e não foi aprovada visualmente, sendo substituída pela verificação nativa.
+
+Configuração salva: japonês/Ollama e confiança mínima **0%**. Os últimos oito pedidos locais tinham **9–15 blocos**, compatível com seleção ampla ou OCR fragmentado/ruidoso; não foi comprovada uma causa única. O jogo foi fechado e não havia mais a linha original/tradução da tabela para reproduzir a falha da foto. Não se declara OCR, tradução nem posicionamento desse caso corrigidos. O README orienta selecionar apenas a caixa de diálogo, experimentar 60% no filtro existente e comparar o original reconhecido. Configurações, modelo e provedor do usuário não foram alterados.
+
 ## Sexta etapa: Ollama local, TranslateGemma 4B e avaliação real
 
 **Início com dois cliques:** os atalhos principal e demo foram atualizados na pasta e na área de trabalho. O principal executa `start.ps1 -Atalho` em PowerShell oculto, inicia/reutiliza Ollama somente quando o provedor selecionado é local e abre a interface com `pythonw`. Não baixa modelo nem faz chamada de tradução. `windows_shortcut.ps1` e `-Demo` passaram abrindo/fechando somente processos do teste; o Ollama existente permaneceu disponível. A regressão completa continuou com **122 testes aprovados**. O teste nativo usou serviço já em execução, sem ensaiar um início frio ou falha de instalação.

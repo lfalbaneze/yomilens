@@ -11,7 +11,7 @@ from .win32 import exclude, position
 @dataclass(frozen=True)
 class OverlayStyle:
     font: str = 'Segoe UI'
-    font_size: int = 24
+    font_size: int = 64
     min_font: int = 10
     margin: int = 3
     background: str = '#161b22'
@@ -45,7 +45,8 @@ def text_layout(text, font, width):
 def fit_text(text, rect, obstacles, bounds, settings):
     """Fonte mínima, depois expansão sem colisão. None informa que a área precisa ser ampliada."""
     margin = settings.margin
-    for size in range(settings.font_size, settings.min_font-1, -1):
+    maximum = min(settings.font_size, max(settings.min_font, int(rect.h-2*margin)))
+    for size in range(maximum, settings.min_font-1, -1):
         font = QFont(settings.font)
         font.setPixelSize(size)
         layout, height = text_layout(text, font, rect.w-2*margin)

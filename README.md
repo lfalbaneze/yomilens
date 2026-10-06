@@ -145,7 +145,7 @@ Para **Medabots japonês no OBS**, primeiro mantenha uma cena fixa, a prévia vi
 3. A prévia mostra somente a região capturada, com caixas verdes numeradas. A tabela mostra original, tradução pt-BR, confiança, coordenadas **no recorte** e **no desktop** em pixels físicos, status e ID. O número da linha corresponde ao da caixa. Passe o mouse sobre uma célula para ver ID completo/revisão ou a mensagem de erro.
 4. **Pause** suspende futuras capturas e atualizações, preservando área e resultados. **Start** retoma; se os pixels forem os mesmos, reaproveita o OCR anterior. **Stop** suspende o trabalho e limpa os resultados; a área é preservada para um novo Start, que inicia uma leitura nova.
 
-A sobreposição acompanha as coordenadas dos blocos traduzidos e deixa os cliques passarem para o jogo. Pause, Stop, OFF, nova seleção, mudança do idioma OCR e texto removido escondem as traduções correspondentes. **Sobreposição: OFF** esconde apenas o overlay: a tradução continua na tabela. Texto longo reduz a fonte e pode ocupar espaço livre ao redor da caixa; se não couber sem colisão, o aviso informa e a tradução continua na tabela. A caixa é coberta por um painel escuro, sem reconstrução do fundo do jogo. A aplicação começa parada e não captura antes de você selecionar/iniciar.
+A sobreposição acompanha as coordenadas dos blocos traduzidos e deixa os cliques passarem para o jogo. Pause, Stop, OFF, nova seleção, mudança do idioma OCR e texto removido escondem as traduções correspondentes. **Sobreposição: OFF** esconde apenas o overlay: a tradução continua na tabela. A fonte cresce conforme a altura disponível nas caixas grandes de diálogo; menus pequenos continuam reduzindo a fonte para caber. Texto longo pode ocupar espaço livre ao redor da caixa; se não couber sem colisão, o aviso informa e a tradução continua na tabela. A caixa é coberta por um painel escuro, sem reconstrução do fundo do jogo. A aplicação começa parada e não captura antes de você selecionar/iniciar.
 
 ## Configuração fácil
 
@@ -160,6 +160,8 @@ Clique **Configurações**, ao lado de Start/Pause/Stop:
 - **Intervalo de estabilização:** 100–1500 ms; padrão 400 ms. Texto que continua mudando tem espera máxima de 1500 ms.
 - **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. OpenAI sem chave não envia pedidos; Ollama não usa chave.
 - **Sobreposição:** padrão ON; também tem botão no painel. Não intercepta mouse/teclado. Se o Windows recusar a exclusão da captura, o overlay é fechado e a tradução continua na tabela.
+
+Se o cenário estiver sendo reconhecido como texto, selecione somente a caixa de diálogo e experimente **60%** nesse filtro; ele também impede a tradução dos blocos filtrados. Esse valor é um ponto de partida, não garantia de precisão, e pode esconder falas legítimas de baixa confiança. Compare o **Texto original** da tabela com o jogo: tradução não corrige automaticamente OCR errado. O padrão de diagnóstico 0% foi preservado.
 
 **Salvar** aplica os ajustes e os guarda em `mvp-settings.json`, na pasta do aplicativo. São carregados automaticamente na próxima abertura; não é preciso editar arquivos. **Cancelar** preserva os ajustes anteriores. **Restaurar padrão** preenche os valores iniciais; confirme em Salvar.
 
