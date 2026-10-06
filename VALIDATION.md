@@ -1,6 +1,33 @@
 ﻿# Validação do MVP — 6 de outubro de 2026
 
-Esta documentação se refere à entrada atual `python -m gamelens`, que executa apenas captura + OCR de uma única região. A documentação da versão anterior foi preservada em `docs/previous-version/`.
+Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR e tradução OpenAI opcional por bloco, sem overlay. A documentação antiga foi preservada em `docs/previous-version/`.
+
+## Segunda etapa: tradução por bloco
+
+| Teste executado | Resultado |
+|---|---|
+| `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py` | **68 testes passaram**, incluindo regressão dos helpers reutilizados |
+| `python -m pip check` / `compileall` | Dependências compatíveis e código compilável; nenhuma dependência nova |
+| Frase simples / menus simultâneos | IDs preservados, resposta fora de ordem associada por ID, caixas exatas e nenhuma mistura de contexto |
+| Texto letra por letra / OCR oscilando | Debounce de 400 ms e espera máxima de 1500 ms; sem envio por caractere no teste |
+| A enviado, B aparece, A retorna atrasado | **A descartado**; nenhum par original B/tradução A foi mostrado |
+| Entrega B antes de A | A não sobrescreveu a tradução de B |
+| Pause, Stop, OFF, modelo novo, texto removido, área nova | Respostas anteriores invalidadas por sessão/ID/revisão/texto |
+| Cache / mesma frase em duas caixas | Um envio por frase por lote; reaparição servida do cache; trocar modelo exige outra chave |
+| OFF e chave ausente | OCR e caixas preservados, sem iniciar worker/pedido API; aviso separado na interface |
+| API lenta | Capturas continuaram, OCR idêntico reutilizado e timers Qt responderam durante espera HTTPS |
+| Falhas de tradução | HTTP 401/403/400/429/500, conexão, timeout, recusa, resposta incompleta/vazia/inválida e IDs errados tratados sem interromper OCR |
+| Contrato HTTPS | Endpoint Responses, schema JSON estrito com IDs permitidos, `store: false`, texto não confiável separado do prompt |
+| Configurações | Campos novos salvos/reabertos; migração de JSON antigo; Cancelar/Restaurar padrão e validação preservados |
+| `windows_smoke --preview ui-preview.png` | **Passou com MSS/PaddleOCR/Qt reais**: pixels iguais, troca/remoção, letra por letra, três menus, repetição, Pause/Start/Stop; tradução OFF, zero pedidos API |
+| `windows_smoke --monitor 2 --select` | Passou na repetição com seleção nativa e origem negativa; a primeira execução terminou em timeout, sem exceção no worker. Esse teste nativo teve uma falha intermitente e não certifica todas as combinações de monitores/DPI |
+| Revisão visual nativa | `ui-preview.png` e `settings-preview.png` atualizados e inspecionados; colunas de tradução/status/ID e ajustes legíveis |
+
+O transporte/provedor é controlado **somente nos testes unitários**; não há tradução fictícia no aplicativo. Não havia `OPENAI_API_KEY` nem na sessão nem nas variáveis do usuário Windows. Assim, **a OpenAI real não foi chamada e a qualidade linguística não foi validada**. Há um teste opt-in com provedor real: configurar a chave e executar `python -m tests.mvp.windows_smoke --translate`; esse modo nunca substitui a API por respostas falsas.
+
+Limites desta etapa: um lote de tradução em voo, cache de 512 entradas apenas em memória, idiomas fixos ja/pt-BR, sem histórico de diálogo automático ou overlay. Um HTTP já enviado pode terminar após OFF/Pause/Stop, mas sua resposta não é aplicada. Até três tentativas com timeout de 12 s por tentativa; um pedido lento pode adiar o próximo lote sem travar captura/OCR/Qt. Ao atingir a espera máxima de estabilização, uma fala ainda parcial pode ser enviada. A revisão com erro não entra em um loop automático de novos lotes; há retomada por texto novo, Pause→Start ou OFF→ON. Autenticação recusada exige corrigir a chave e reativar/reiniciar. Fundos animados/qualidade OCR e limites de captura abaixo continuam aplicáveis.
+
+## Registro da primeira etapa: captura + OCR
 
 | Teste executado | Resultado |
 |---|---|

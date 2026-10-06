@@ -116,6 +116,10 @@ class Block:
     pending: int = 0
     retry_at: float = 0
     context: tuple = ()
+    status: str = 'Detectado'
+    error: str = ''
+    ocr_ms: float = 0
+    capture_ms: float = 0
 
 
 @dataclass(frozen=True)
@@ -134,12 +138,12 @@ class Tracker:
         self.blocks: dict[str, Block] = {}
         self.stable, self.maximum, self.expiry = stable, maximum, expiry
 
-    def update(self, detections, now=None):
+    def update(self, detections, now=None, *, snapshot=False):
         now = time.monotonic() if now is None else now
         used = set()
-        for d in deduplicate(detections):
+        for d in detections if snapshot else deduplicate(detections):
             candidates = [b for b in self.blocks.values() if b.id not in used and b.detection.rect.overlap(d.rect) > .45]
-            b = max(candidates, key=lambda b: b.detection.rect.overlap(d.rect), default=None)
+            b = max(candidates, key=lambda b: (b.detection.text == d.text, b.detection.rect.overlap(d.rect)), default=None)
             if b is None:
                 b = Block(uuid.uuid4().hex, d, 1, now, now, now)
                 self.blocks[b.id] = b
@@ -151,19 +155,25 @@ class Tracker:
                     continuing = d.text.startswith(old.text) and now - b.changed < self.maximum
                     if old.dialogue and b.translation and not continuing:
                         b.context = (*b.context, (old.text, b.translation))[-2:]
-                    if not continuing:
+                    # Uma oscilação de OCR também pertence ao mesmo período de estabilização.
+                    if b.translation or b.pending:
                         b.burst = now
                     b.revision += 1
                     b.changed = now
                     b.translation = ''
                     b.pending = 0
                     b.retry_at = 0
+                    b.status, b.error = 'Detectado', ''
                 # Segura pequenas oscilações sem impedir movimentação real.
-                r = old.rect if abs(old.rect.x-d.rect.x) < 4 and abs(old.rect.y-d.rect.y) < 4 and abs(old.rect.w-d.rect.w) < 6 and abs(old.rect.h-d.rect.h) < 6 else d.rect
+                r = old.rect if not snapshot and abs(old.rect.x-d.rect.x) < 4 and abs(old.rect.y-d.rect.y) < 4 and abs(old.rect.w-d.rect.w) < 6 and abs(old.rect.h-d.rect.h) < 6 else d.rect
                 b.detection = Detection(d.text, r, d.confidence, d.region, d.dialogue)
                 b.seen = now
             used.add(b.id)
-        self.expire(now)
+        if snapshot:
+            # Snapshot de uma única área: texto ausente desaparece imediatamente.
+            self.blocks = {k: b for k, b in self.blocks.items() if k in used}
+        else:
+            self.expire(now)
 
     def expire(self, now=None):
         now = time.monotonic() if now is None else now
@@ -178,6 +188,7 @@ class Tracker:
             if now - b.changed < self.stable and now - b.burst < self.maximum:
                 continue
             b.pending = b.revision
+            b.burst = now
             jobs.append(Job(self.session, b.id, b.revision, b.detection.text, b.context, b.detection.region))
             if len(jobs) == limit:
                 break

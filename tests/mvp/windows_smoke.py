@@ -1,6 +1,7 @@
 """Captura, PaddleOCR, coordenadas e mudanças REAIS da única região selecionada."""
 import argparse
 import ctypes
+import os
 from ctypes import wintypes
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer, QPointF
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 from gamelens.core import Rect
+from gamelens.mvp import MVPOptions
 from gamelens.mvp_ui import MVPWindow, configure_logging, cursor_pixels
 from gamelens.mvp_demo import JapaneseSample
 from gamelens.win32 import enable_dpi, position, user32
@@ -21,13 +23,19 @@ def main():
     parser.add_argument('--monitor',type=int,default=1)
     parser.add_argument('--preview',help='Salvar explicitamente uma prévia da própria interface de teste.')
     parser.add_argument('--select',action='store_true',help='Testar arrasto real do seletor, movendo/restaurando o cursor brevemente.')
+    parser.add_argument('--translate',action='store_true',help='Usar a OpenAI real; exige OPENAI_API_KEY e consome API.')
     args = parser.parse_args()
+    if args.translate and not os.environ.get('OPENAI_API_KEY','').strip():
+        parser.error('--translate exige OPENAI_API_KEY. Nenhuma tradução simulada será usada.')
     enable_dpi()
     configure_logging()
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     temporary_settings = tempfile.TemporaryDirectory()
-    window = MVPWindow(settings_path=Path(temporary_settings.name)/'settings.json')
+    settings_path = Path(temporary_settings.name)/'settings.json'
+    # Smoke OCR não consome API mesmo quando há chave real no ambiente.
+    MVPOptions(translation_enabled=args.translate).save(settings_path)
+    window = MVPWindow(settings_path=settings_path)
     source = JapaneseSample()
     source.setWindowFlags(source.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
     source.show()
@@ -40,6 +48,10 @@ def main():
         if state['result'] is not None:
             return
         state['result'] = ok
+        if not ok:
+            print(f"phase={state['phase']} rows={window.table.rowCount()} region={window.region} timings={window.timings}",flush=True)
+            if args.preview:
+                window.grab().save(args.preview)
         print(message,flush=True)
         window.close()
         source.close()
@@ -77,7 +89,11 @@ def main():
             finish(False,window.status_label.text())
             return
         text = '\n'.join(window.table.item(r,1).text() for r in range(window.table.rowCount()))
-        if state['phase'] == 0 and 'こんにちは' in text and window.timings.get('skipped',0) >= 3:
+        translated = not args.translate or (bool(window.translation.blocks) and all(b.translation for b in window.translation.blocks))
+        if args.translate and any(b.error for b in window.translation.blocks):
+            finish(False,window.translation.notice)
+            return
+        if state['phase'] == 0 and 'こんにちは' in text and window.timings.get('skipped',0) >= 3 and translated:
             assert window.timings['ocr_calls'] == 1
             assert window.preview.image.width() == window.region.w
             for row in range(window.table.rowCount()):
@@ -86,7 +102,7 @@ def main():
                 assert desktop[0] == local[0]+window.region.x and desktop[1] == local[1]+window.region.y
             source.advance()
             state['phase'] = 1
-        elif state['phase'] == 1 and 'この剣' in text:
+        elif state['phase'] == 1 and 'この剣' in text and translated:
             source.toggle_text()
             state['phase'] = 2
         elif state['phase'] == 2 and window.table.rowCount() == 0 and window.timings.get('ocr_calls',0) >= 3:
@@ -99,15 +115,31 @@ def main():
             source.toggle_text()
             window.start()
             state['phase'] = 4
-        elif state['phase'] == 4 and 'この剣' in text:
+        elif state['phase'] == 4 and 'この剣' in text and translated:
             assert state['ticks'] >= 10
+            source.scenario(2)
+            state['phase'] = 5
+        elif state['phase'] == 5 and source.step == 6 and 'こんにちは' in text and translated:
+            source.scenario(3)
+            state['phase'] = 6
+        elif state['phase'] == 6 and 'セーブ' in text and 'ロード' in text and window.table.rowCount() >= 3 and translated:
+            assert len({b.id for b in window.translation.blocks}) == window.table.rowCount()
+            assert all(not b.context for b in window.translation.blocks)
+            source.index = 0
+            source.scenario(0)
+            state['phase'] = 7
+        elif state['phase'] == 7 and 'こんにちは、旅人' in text and translated:
+            if args.translate:
+                assert all(b.status == 'Cache' for b in window.translation.blocks)
             if args.preview:
                 window.grab().save(args.preview)
             window.stop()
             assert window.preview.image is None and window.table.rowCount() == 0
-            forbidden = ('gamelens.translator','gamelens.engine','gamelens.ui')
+            forbidden = ('gamelens.engine','gamelens.ui','gamelens.overlay')
             assert not any(name in sys.modules for name in forbidden)
-            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, uma única região, imagem igual sem novo OCR, troca/remoção de texto, Pause/Start/Stop e interface responsiva. Nenhum módulo de tradução carregado.')
+            if not args.translate:
+                assert window.translation.thread is None
+            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.')+' Sem overlay.')
     timer = QTimer()
     def guarded_check():
         try:

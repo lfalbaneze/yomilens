@@ -8,9 +8,10 @@ from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QImage, QPen
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QMessageBox, QLineEdit, QCheckBox)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
+from .mvp_translation import TranslationSession
 from .win32 import enable_dpi, position, exclude, user32
 
 
@@ -133,7 +134,7 @@ class Preview(QWidget):
 class SettingsDialog(QDialog):
     def __init__(self, options, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Configurações do OCR')
+        self.setWindowTitle('Configurações do YomiLens')
         self.setMinimumWidth(440)
         form = QFormLayout(self)
         self.interval = QSpinBox()
@@ -149,6 +150,22 @@ class SettingsDialog(QDialog):
         self.confidence.setValue(options.confidence_percent)
         form.addRow('Confiança mínima para exibir', self.confidence)
         form.addRow(QLabel('0% mostra todos os resultados para diagnóstico.\nValores maiores escondem texto e caixas de baixa confiança.'))
+        form.addRow('Idioma origem', QLabel('Japonês (ja)'))
+        form.addRow('Idioma destino', QLabel('Português brasileiro (pt-BR)'))
+        self.model = QLineEdit(options.model)
+        self.model.setMaxLength(200)
+        form.addRow('Modelo OpenAI', self.model)
+        self.stable = QSpinBox()
+        self.stable.setRange(100, 1500)
+        self.stable.setSingleStep(50)
+        self.stable.setSuffix(' ms')
+        self.stable.setValue(options.stable_ms)
+        form.addRow('Intervalo de estabilização', self.stable)
+        form.addRow(QLabel('Estabilização limitada a 1500 ms. A espera pela API é separada.'))
+        self.enabled = QCheckBox('Tradução ON')
+        self.enabled.setChecked(options.translation_enabled)
+        form.addRow('Tradução', self.enabled)
+        form.addRow(QLabel('Chave: variável OPENAI_API_KEY. Consulte o README.\nA API recebe somente texto e pode gerar cobrança.'))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText('Salvar')
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Cancelar')
@@ -162,18 +179,22 @@ class SettingsDialog(QDialog):
         defaults = MVPOptions()
         self.interval.setValue(defaults.interval_ms)
         self.confidence.setValue(defaults.confidence_percent)
+        self.model.setText(defaults.model)
+        self.stable.setValue(defaults.stable_ms)
+        self.enabled.setChecked(defaults.translation_enabled)
 
     def options(self):
-        return MVPOptions(self.interval.value(), self.confidence.value()).validate()
+        return MVPOptions(self.interval.value(), self.confidence.value(), self.enabled.isChecked(),
+                          self.model.text().strip(), self.stable.value()).validate()
 
 
 class MVPWindow(QMainWindow):
     closed = Signal()
 
-    def __init__(self, session=None, settings_path=None):
+    def __init__(self, session=None, settings_path=None, provider=None):
         super().__init__()
-        self.setWindowTitle('YomiLens — MVP Captura + OCR')
-        self.resize(980, 780)
+        self.setWindowTitle('YomiLens — Japonês → Português brasileiro')
+        self.resize(1280, 800)
         self.region = None
         self.selection = None
         self.session = session or OCRSession()
@@ -185,23 +206,28 @@ class MVPWindow(QMainWindow):
             self.options = MVPOptions()
             configuration_error = 'Configuração inválida ou inacessível. Usando valores padrão; abra Configurações para corrigir.'
         self.session.interval = self.options.interval_ms/1000
+        self.translation = TranslationSession(self.options, provider, self)
         self.last_observation = None
         self.signature = None
         self.timings = {}
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.addWidget(QLabel('OCR japonês local • Uma única região • Nenhuma tradução ou API'))
+        layout.addWidget(QLabel('OCR japonês local • Uma única região • Tradução pt-BR por OpenAI'))
         buttons = QHBoxLayout()
         self.select_button = QPushButton('Selecionar área')
         self.start_button = QPushButton('Start')
         self.pause_button = QPushButton('Pause')
         self.stop_button = QPushButton('Stop')
         self.settings_button = QPushButton('Configurações')
+        self.translation_button = QPushButton()
+        self.translation_button.setCheckable(True)
         for button, callback in [(self.select_button,self.select_area),(self.start_button,self.start),(self.pause_button,self.pause),(self.stop_button,self.stop),(self.settings_button,self.configure)]:
             buttons.addWidget(button)
             button.clicked.connect(callback)
         layout.addLayout(buttons)
+        buttons.addWidget(self.translation_button)
+        self.translation_button.clicked.connect(self.toggle_translation)
         self.options_label = QLabel()
         layout.addWidget(self.options_label)
         self.update_options_label()
@@ -209,24 +235,33 @@ class MVPWindow(QMainWindow):
         layout.addWidget(self.region_label)
         self.preview = Preview()
         layout.addWidget(self.preview, 2)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(['#', 'Texto japonês', 'Confiança', 'Caixa no recorte (x, y, w, h)', 'Caixa no desktop (x, y, w, h)'])
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(['#', 'Original japonês', 'Confiança OCR', 'Caixa no recorte (x, y, w, h)', 'Caixa no desktop (x, y, w, h)', 'Tradução pt-BR', 'Status', 'ID'])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(0, 35)
         self.table.setColumnWidth(2, 85)
-        self.table.setColumnWidth(3, 205)
-        self.table.setColumnWidth(4, 205)
+        self.table.setColumnWidth(3, 170)
+        self.table.setColumnWidth(4, 170)
+        self.table.setColumnWidth(6, 180)
+        self.table.setColumnWidth(7, 85)
         layout.addWidget(self.table, 1)
         self.status_label = QLabel('Parado. Selecione uma área; a seleção inicia o acompanhamento.')
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
+        self.translation_label = QLabel(self.translation.notice)
+        self.translation_label.setWordWrap(True)
+        layout.addWidget(self.translation_label)
         self.metrics_label = QLabel('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
         layout.addWidget(self.metrics_label)
+        self.translation_metrics_label = QLabel('Tradução: — | Total: —')
+        layout.addWidget(self.translation_metrics_label)
         self.session.observed.connect(self.on_observed)
         self.session.metrics.connect(self.on_metrics)
         self.session.status.connect(self.on_status)
         self.session.failed.connect(self.on_failure)
+        self.translation.changed.connect(self.render_blocks)
         self.update_buttons()
         self.show()
         if configuration_error:
@@ -243,11 +278,21 @@ class MVPWindow(QMainWindow):
         self.stop_button.setEnabled(self.session.state != 'stopped' or self.table.rowCount() > 0)
 
     def update_options_label(self):
-        self.options_label.setText(f'Intervalo: {self.options.interval_ms} ms • Confiança mínima: {self.options.confidence_percent}%')
+        self.options_label.setText(f'Intervalo: {self.options.interval_ms} ms • Confiança mínima: {self.options.confidence_percent}% • Estabilização: {self.options.stable_ms} ms • Modelo: {self.options.model}')
+        self.translation_button.setChecked(self.options.translation_enabled)
+        self.translation_button.setText('Tradução: ON' if self.options.translation_enabled else 'Tradução: OFF')
+
+    def toggle_translation(self):
+        try:
+            self.apply_options(replace(self.options, translation_enabled=self.translation_button.isChecked()))
+        except (ValueError, OSError) as exc:
+            self.update_options_label()
+            QMessageBox.warning(self, 'Configurações', f'Não foi possível salvar: {exc}')
 
     def apply_options(self, options):
         options.save(self.settings_path)
         self.options = options
+        self.translation.configure(options)
         with self.session.condition:
             self.session.interval = options.interval_ms/1000
             self.session.condition.notify_all()
@@ -272,7 +317,7 @@ class MVPWindow(QMainWindow):
     def select_area(self):
         if self.selection is not None:
             return
-        self.session.pause()
+        self.pause()
         self.hide()
         try:
             self.selection = AreaSelection()
@@ -287,6 +332,7 @@ class MVPWindow(QMainWindow):
         self.show()
         if rect is not None:
             self.session.stop()
+            self.translation.set_running(False)
             self.region = rect
             self.clear_results()
             self.region_label.setText(f'Área física do desktop: x={rect.x}, y={rect.y}, largura={rect.w}, altura={rect.h} px')
@@ -300,6 +346,7 @@ class MVPWindow(QMainWindow):
             return
         try:
             self.session.start(self.region)
+            self.translation.set_running(True)
             self.status_label.setText('Iniciando captura + OCR japonês...')
         except (ValueError, RuntimeError) as exc:
             self.status_label.setText(str(exc))
@@ -307,11 +354,13 @@ class MVPWindow(QMainWindow):
 
     def pause(self):
         self.session.pause()
+        self.translation.set_running(False)
         self.status_label.setText('Pausado. Start retoma a mesma área; resultados preservados.')
         self.update_buttons()
 
     def stop(self):
         self.session.stop()
+        self.translation.set_running(False)
         self.clear_results()
         self.status_label.setText('Parado. Resultados limpos; Start inicia novamente na mesma área.')
         self.update_buttons()
@@ -321,6 +370,7 @@ class MVPWindow(QMainWindow):
         self.signature = None
         self.timings = {}
         self.preview.clear()
+        self.translation.clear()
         self.table.setRowCount(0)
         self.metrics_label.setText('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
 
@@ -333,18 +383,28 @@ class MVPWindow(QMainWindow):
     def display_observation(self, region, observation):
         observation = replace(observation, detections=[d for d in observation.detections if d.confidence*100 >= self.options.confidence_percent])
         self.preview.set_observation(region, observation)
-        from .mvp import FrameProcessor
-        signature = FrameProcessor.content(observation.detections)
+        self.translation.observe(observation.detections, self.timings)
+
+    def render_blocks(self):
+        self.translation_label.setText(self.translation.notice)
+        self.translation_metrics_label.setText(f'Tradução: {self.translation.translation_ms:.2f} ms | Total: {self.translation.total_ms:.2f} ms (captura + OCR + espera + API)')
+        blocks = self.translation.blocks
+        self.preview.detections = [b.detection for b in blocks]
+        self.preview.update()
+        signature = tuple((b.id,b.revision,b.detection,b.translation,b.status,b.error) for b in blocks)
         if signature == self.signature:
             return
         self.signature = signature
-        self.table.setRowCount(len(observation.detections))
-        for row, d in enumerate(observation.detections):
-            local = d.rect.local(region)
+        self.table.setRowCount(len(blocks))
+        for row, block in enumerate(blocks):
+            d = block.detection
+            local = d.rect.local(self.preview.region)
             def coordinates(r):
                 return ', '.join(str(round(v)) for v in (r.x,r.y,r.w,r.h))
-            for col, value in enumerate([str(row+1),d.text,f'{d.confidence:.1%}',coordinates(local),coordinates(d.rect)]):
-                self.table.setItem(row, col, QTableWidgetItem(value))
+            for col, value in enumerate([str(row+1),d.text,f'{d.confidence:.1%}',coordinates(local),coordinates(d.rect),block.translation,block.status,block.id[:8]]):
+                item = QTableWidgetItem(value)
+                item.setToolTip(block.error or f'Área: {self.translation.tracker.session}\nBloco: {block.id}\nRevisão: {block.revision}')
+                self.table.setItem(row, col, item)
         self.table.resizeRowsToContents()
 
     def on_metrics(self, generation, timings):
@@ -359,11 +419,13 @@ class MVPWindow(QMainWindow):
     def on_failure(self, generation, text):
         if generation == self.session.generation:
             self.session.stop()
+            self.translation.set_running(False)
             self.status_label.setText('Erro: '+text)
             self.update_buttons()
 
     def closeEvent(self, event):
         self.session.close()
+        self.translation.close()
         if self.selection:
             for panel in self.selection.panels:
                 panel.close()
@@ -390,7 +452,7 @@ def main():
     app = QApplication(sys.argv)
     # O painel fica oculto durante a seleção; fechar o último seletor não encerra o app.
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName('YomiLens OCR MVP')
+    app.setApplicationName('YomiLens')
     window = MVPWindow()
     window.closed.connect(app.quit)
     return app.exec()

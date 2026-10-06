@@ -1,1 +1,1 @@
-"""YomiLens: MVP local de captura e OCR japonês."""
+"""YomiLens: captura e OCR japonês com tradução pt-BR opcional."""

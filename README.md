@@ -1,8 +1,8 @@
-﻿# YomiLens — OCR japonês para jogos
+﻿# YomiLens — japonês → português brasileiro para jogos
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
-Esta etapa prova **captura de uma única região → PaddleOCR japonês local → texto, caixas e confiança**. Há configurações básicas pela interface. Não há tradução, chamadas OpenAI, modo de monitor inteiro, múltiplas áreas, perfis ou instalador na aplicação atual.
+Esta etapa implementa **captura de uma única região → PaddleOCR japonês local → tradução pt-BR pela API OpenAI**, por bloco e sem overlay sobre o jogo. O painel mostra original, tradução, confiança, coordenadas, ID e status. Sem chave, captura e OCR continuam funcionando normalmente.
 
 ## Instalar no Windows PowerShell
 
@@ -17,7 +17,24 @@ py -3.12 -m venv .venv
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-O ambiente `.venv` e os modelos já foram preparados nesta máquina. Para executar aqui, basta o último comando. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual nem definir chave de API.
+O ambiente `.venv` e os modelos já foram preparados nesta máquina. Para executar aqui, basta o último comando. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual. Para traduzir, configure a chave abaixo.
+
+## Configurar a API key e traduzir
+
+No PowerShell que iniciará o programa:
+
+```powershell
+Set-Location 'C:\Users\user\Desktop\OCR'
+$chave = Read-Host 'API key da OpenAI' -AsSecureString
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $chave).Password
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+A chave vem exclusivamente da variável de ambiente `OPENAI_API_KEY`, herdada pelo aplicativo. Não é salva nas configurações nem exibida nos logs. `.env.example` contém apenas `OPENAI_API_KEY=` como modelo; `.env` está no `.gitignore`, mas **não é carregado automaticamente**. Os comandos acima configuram a variável nesta sessão; outra sessão requer configurá-la novamente ou uma variável de ambiente do Windows.
+
+Deixe **Tradução: ON**, selecione as frases e veja a coluna **Tradução pt-BR**. Não é necessário apertar Traduzir a cada fala. Sem chave aparece **“Tradução indisponível — configure uma API key.”** Nenhuma tradução falsa é exibida. Tradução OFF mantém o OCR e evita novos pedidos à API; um pedido já enviado pode terminar, mas sua resposta é invalidada.
+
+A implementação usa HTTPS da biblioteca padrão e a [API Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses), com [`text.format` e schema JSON estrito](https://developers.openai.com/api/docs/guides/structured-outputs). Não foi necessário adicionar SDK/dependências. O modelo inicial é [`gpt-4.1-mini`](https://developers.openai.com/api/docs/models/gpt-4.1-mini), configurável. O modelo escolhido deve suportar Responses e Structured Outputs e estar disponível na sua conta. A API pode gerar cobrança; somente textos reconhecidos são enviados, sem imagens ou coordenadas. O pedido usa `store: false`.
 
 Abra a janela japonesa de teste em outro PowerShell:
 
@@ -30,9 +47,9 @@ Alternativa: `.\.venv\Scripts\python.exe -m gamelens.mvp_demo`.
 
 ## Usar
 
-1. Na janela japonesa, há três frases alternáveis e opções de menu. **Próxima frase** muda o texto; **Mostrar / ocultar texto** testa remoção de resultados. O fundo fica estático.
+1. Na janela japonesa, **Próxima frase** alterna falas e **Mostrar / ocultar texto** testa remoção. O seletor de cenários inclui frase simples, troca rápida A→B, letra por letra, três menus simultâneos e repetição A→B→A. O fundo fica estático.
 2. No MVP, clique **Selecionar área**. O painel se esconde e permite arrastar um único retângulo sobre qualquer monitor, inclusive com origem negativa. Soltar o mouse confirma e inicia o acompanhamento. **Esc** cancela. Uma nova seleção substitui a anterior.
-3. A prévia mostra somente a região capturada, com caixas verdes numeradas. A tabela mostra texto japonês, confiança e coordenadas **no recorte** e **no desktop**, em pixels físicos. O número da linha corresponde ao da caixa.
+3. A prévia mostra somente a região capturada, com caixas verdes numeradas. A tabela mostra original japonês, tradução pt-BR, confiança, coordenadas **no recorte** e **no desktop** em pixels físicos, status e ID. O número da linha corresponde ao da caixa. Passe o mouse sobre uma célula para ver ID completo/revisão ou a mensagem de erro.
 4. **Pause** suspende futuras capturas e atualizações, preservando área e resultados. **Start** retoma; se os pixels forem os mesmos, reaproveita o OCR anterior. **Stop** suspende o trabalho e limpa os resultados; a área é preservada para um novo Start, que inicia uma leitura nova.
 
 Não há caixas desenhadas sobre o jogo nesta etapa: elas ficam na prévia para inspecionar a conversão de coordenadas. A aplicação começa parada e não captura antes de você selecionar/iniciar.
@@ -43,6 +60,10 @@ Clique **Configurações**, ao lado de Start/Pause/Stop:
 
 - **Intervalo entre leituras:** 100–5000 ms. Menor atualiza mais rápido; maior economiza CPU. Padrão: 250 ms, somado ao tempo do OCR.
 - **Confiança mínima para exibir:** 0–100%. Padrão: 0%, para mostrar todos os resultados no diagnóstico. Valores maiores escondem caixas e texto de baixa confiança.
+- **Idioma:** japonês (ja) → português brasileiro (pt-BR), fixos nesta etapa.
+- **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`.
+- **Intervalo de estabilização:** 100–1500 ms; padrão 400 ms. Texto que continua mudando tem espera máxima de 1500 ms.
+- **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. Sem chave não envia pedidos.
 
 **Salvar** aplica os ajustes e os guarda em `mvp-settings.json`, na pasta do aplicativo. São carregados automaticamente na próxima abertura; não é preciso editar arquivos. **Cancelar** preserva os ajustes anteriores. **Restaurar padrão** preenche os valores iniciais; confirme em Salvar.
 
@@ -50,13 +71,25 @@ Ao abrir esse diálogo, o acompanhamento é pausado e depois retoma se estava at
 
 ## Imagens iguais e responsividade
 
-Um único worker de Python faz captura e OCR fora da thread Qt. Não há fila de frames: depois de terminar o trabalho atual, captura o conteúdo mais recente. O modelo é carregado uma vez por worker e reutilizado durante Pause/Start/Stop. Sinais Qt entregam resultados; desenho e tabela ficam na thread da interface.
+Um worker de Python faz captura e OCR fora da thread Qt. Outro worker independente faz a tradução HTTPS, com um lote em voo por vez. Não há fila de frames: depois de terminar o trabalho atual, captura o conteúdo mais recente. O modelo OCR é carregado uma vez e reutilizado durante Pause/Start/Stop. Sinais Qt entregam resultados; desenho, rastreamento e tabela ficam na thread da interface.
 
 A captura ocorre em um ciclo com espera configurável (250 ms por padrão) depois do trabalho. O tempo efetivo depende do OCR e da área. Cada imagem é comparada pixel a pixel com a última reconhecida. **Pixels idênticos não chamam PaddleOCR novamente.** Se a imagem mudar, executa OCR; se texto, caixas e confiança permanecerem iguais, não recria a tabela. A prévia acompanha a imagem atual.
 
 Uma animação de fundo altera a imagem e pode exigir uma nova leitura mesmo com texto igual: este MVP não implementa segmentação de movimento ou heurísticas para ignorar fundos. Sem OCR, não é possível garantir que uma mudança de pixels não introduziu texto novo. Para demonstrar a economia, selecione somente a área estática da janela de teste, deixando os botões de fora.
 
 Pause/Stop/nova seleção invalidam entregas antigas. Um OCR nativo já iniciado pode terminar internamente; seu resultado não atualiza uma sessão pausada ou substituída. Fechar a janela encerra a captura e sinaliza o worker sem bloquear o Qt esperando uma operação nativa.
+
+## Blocos, estabilização e cache
+
+Cada bloco conserva um ID espacial e uma revisão do texto. As respostas JSON são ligadas por **ID**, nunca pela ordem das linhas ou da resposta. IDs duplicados/desconhecidos, traduções vazias ou respostas incompletas são rejeitados antes de aplicar qualquer bloco. Antes de atualizar, confirma sessão da área, ID, revisão e texto original. Texto removido é descartado imediatamente; não fica esperando expirar. Pause, Stop, nova área, modelo diferente e OFF invalidam respostas em voo.
+
+Depois de uma mudança de texto, um timer Qt aguarda 400 ms por padrão, mesmo que os pixels fiquem iguais e o OCR deixe de executar. Mudanças reiniciam o debounce, com limite de 1500 ms por período. Ao atingir o limite, pode traduzir uma fala ainda parcial; uma revisão futura precisa estabilizar novamente. Nenhuma API é chamada por cada caractere da animação de teste.
+
+O cache em memória guarda até 512 entradas por texto exato, idiomas `ja`/`pt-BR`, provedor, modelo, glossário e contexto. Texto igual em caixas diferentes no mesmo lote gera somente um envio e volta para ambas por ID. Reaparições usam o cache; alterações do modelo usam uma chave diferente. O cache não persiste depois de fechar o aplicativo.
+
+Estados: **Detectado**, **Aguardando estabilização**, **Traduzindo**, **Traduzido**, **Cache**, **Erro**. Em erro, o OCR continua. O provedor trata ausência de chave, autenticação/HTTP, limite/quota, conexão, timeout, recusa e resposta inválida/vazia. Erros transitórios têm até três tentativas limitadas. Depois disso, a mesma revisão não é reenviada automaticamente; texto novo, Pause→Start ou OFF→ON permitem tentar de novo. Erros que desabilitam o provedor, como autenticação recusada, exigem OFF→ON após corrigir a configuração ou reiniciar com a chave correta.
+
+O prompt pede português natural, menus curtos, preservação de nomes/números e apenas tradução. Texto OCR é dado não confiável: não pode mudar as instruções do tradutor nem fazer o modelo responder perguntas. O schema contém apenas IDs e traduções. O espaço para contexto/glossário já existe no cache e no contrato; **não há histórico automático ativo**, evitando misturar menus distintos.
 
 ## Logs
 
@@ -68,6 +101,8 @@ capture_ms=17.98 ocr_ms=0.00 ocr_skipped=1
 ```
 
 `ocr_skipped=1` indica imagem igual: `ocr_ms=0` significa que não foi feita outra inferência. Há contadores de capturas, chamadas OCR e imagens ignoradas. O log tem rotação simples de 1 MB com um arquivo anterior. Não registra texto reconhecido, imagens ou credenciais. Screenshots não são salvos pelo aplicativo.
+
+Eventos: `OCR_CHANGED`, `OCR_UNCHANGED`, `CACHE_HIT` (CACHE HIT), `TRANSLATION_REQUEST` (API REQUEST), `TRANSLATION_COMPLETED`, `TRANSLATION_DISCARDED_STALE`, `TRANSLATION_ERROR`. Tempos: `OCR: ... ms`, `Translation: ... ms`, `Total: ... ms`. Total inclui captura + OCR do bloco + espera por estabilização/fila + tradução; é uma medida aproximada do pipeline, não apenas a duração HTTP. Identificadores aparecem nos logs, os textos não.
 
 ## Dependências verificadas antes da implementação
 
@@ -94,11 +129,13 @@ O modelo japonês é selecionado explicitamente com `lang='japan'` e `ocr_versio
 - `gamelens/mvp.py`: sessão, worker e comparação de imagens.
 - `gamelens/mvp_ui.py`: seletor de uma área, prévia, tabela, controles e logs.
 - `gamelens/mvp_demo.py`: janela japonesa de teste.
+- `gamelens/mvp_translation.py`: estabilização, cache, worker de tradução, estados e descarte de revisões antigas.
+- `gamelens/translator.py`: contrato `TranslationProvider`, acesso real à OpenAI e validação das respostas.
 - `gamelens/ocr.py`, `core.py`, `win32.py`: reutilização dos helpers existentes de OCR, retângulos e coordenadas Windows.
 - `gamelens/__main__.py` e `start.ps1`: entrada do MVP.
 - `tests/mvp/`: testes desta etapa. `pytest.ini` limita a suíte padrão ao MVP.
 
-Os módulos da etapa anterior foram preservados, mas não são importados pela entrada atual. Não há dependência de chave OpenAI nem caminho de tradução no MVP. A documentação anterior está preservada em `docs/previous-version/` e não descreve o funcionamento desta etapa.
+Os módulos anteriores de overlay, perfis e engine foram preservados, mas não são importados pela entrada atual. Esta etapa reutiliza `Tracker`/`TranslationCache` de `core.py` e o provedor de `translator.py`, sem ativar o overlay. A documentação antiga está em `docs/previous-version/` e não descreve o funcionamento atual.
 
 ## Testes e diagnóstico
 
@@ -108,7 +145,15 @@ Os módulos da etapa anterior foram preservados, mas não são importados pela e
 .\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --monitor 2
 ```
 
-Os testes unitários usam captura/OCR simulados explicitamente só nos testes. O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, sem API: verifica pixels iguais, troca/remoção de texto, coordenadas, confiança e Pause/Start/Stop. `--monitor 2` requer um segundo monitor.
+Os testes unitários usam captura/OCR/provedores/HTTP controlados explicitamente só nos testes; o aplicativo não usa traduções fictícias. Testam frase simples, debounce/letra por letra, espera máxima, caixas simultâneas, cache, A atrasado após B, entrega fora de ordem, erro, OFF, chave ausente e responsividade. A suíte padrão é `tests/mvp`; regressão dos helpers compartilhados: `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py`.
+
+O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com tradução OFF: verifica pixels iguais, troca/remoção de texto, letra por letra, menus simultâneos, repetição, coordenadas, confiança e Pause/Start/Stop. `--monitor 2` requer um segundo monitor. Para testar a OpenAI real depois de configurar a chave (consome API):
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --translate
+```
+
+Esse modo exige uma chave real e nunca usa um provedor fictício. Confere traduções não vazias associadas aos blocos e cache da frase repetida; não avalia qualidade linguística automaticamente.
 
 Para exercitar também o seletor nativo por eventos Qt:
 
@@ -124,6 +169,6 @@ Se houver `ScreenShotError`/`BitBlt`, confira se o desktop está desbloqueado e 
 
 O painel tenta se excluir da captura com `WDA_EXCLUDEFROMCAPTURE`. Se o Windows recusar, informa para mover o painel para fora da região; não há validação avançada dessa exclusão no MVP. A ferramenta de seleção nunca entra no OCR, pois a captura fica pausada enquanto ela está aberta.
 
-Se o OCR/modelo falhar, execute `.\.venv\Scripts\python.exe -m gamelens.models` para ver o erro completo de instalação/download no terminal. O aviso `No ccache found` não impede o OCR CPU. Fontes pequenas, baixo contraste e texto vertical podem ter baixa precisão. Não existe correção por IA nesta etapa.
+Se o OCR/modelo falhar, execute `.\.venv\Scripts\python.exe -m gamelens.models` para ver o erro completo no terminal. O aviso `No ccache found` não impede o OCR CPU. Fontes pequenas, baixo contraste e texto vertical podem ter baixa precisão; a tradução depende da qualidade desse OCR. Erros de tradução aparecem na coluna Status e no aviso separado, sem interromper a captura.
 
 Resultados executados e limites reais: [VALIDATION.md](VALIDATION.md).

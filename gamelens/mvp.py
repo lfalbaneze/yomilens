@@ -1,4 +1,4 @@
-"""MVP local: uma região, um worker, nenhuma tradução ou requisição de API."""
+"""Captura e OCR locais de uma região, independentes da tradução."""
 from dataclasses import asdict, dataclass
 import json
 import logging
@@ -18,12 +18,30 @@ logger = logging.getLogger('gamelens.mvp')
 class MVPOptions:
     interval_ms: int = 250
     confidence_percent: int = 0
+    translation_enabled: bool = True
+    model: str = 'gpt-4.1-mini'
+    stable_ms: int = 400
+
+    @property
+    def provider(self):
+        return 'openai'
+
+    @property
+    def glossary(self):
+        # O cache compartilhado já reserva espaço para glossário e contexto futuros.
+        return {}
 
     def validate(self):
         if type(self.interval_ms) is not int or not 100 <= self.interval_ms <= 5000:
             raise ValueError('O intervalo precisa estar entre 100 e 5000 ms.')
         if type(self.confidence_percent) is not int or not 0 <= self.confidence_percent <= 100:
             raise ValueError('A confiança precisa estar entre 0 e 100%.')
+        if type(self.translation_enabled) is not bool:
+            raise ValueError('Tradução deve ser ON ou OFF.')
+        if not isinstance(self.model, str) or not self.model.strip() or len(self.model) > 200 or any(c.isspace() for c in self.model):
+            raise ValueError('Informe um identificador de modelo válido.')
+        if type(self.stable_ms) is not int or not 100 <= self.stable_ms <= 1500:
+            raise ValueError('A estabilização precisa estar entre 100 e 1500 ms.')
         return self
 
     @classmethod
@@ -186,6 +204,7 @@ class OCRSession(QObject):
                         skipped += 1
                     timings = {'capture_ms': round(capture_ms, 2), 'ocr_ms': round(observation.ocr_ms, 2), 'captures': captures, 'ocr_calls': calls, 'skipped': skipped}
                     logger.info('capture_ms=%.2f ocr_ms=%.2f ocr_skipped=%s', capture_ms, observation.ocr_ms, int(not observation.image_changed))
+                    logger.info('%s OCR: %.2f ms', 'OCR_CHANGED' if observation.content_changed else 'OCR_UNCHANGED', observation.ocr_ms)
                     if self.current(generation):
                         self.metrics.emit(generation, timings)
                         if observation.image_changed or delivered_generation != generation:

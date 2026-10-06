@@ -37,6 +37,7 @@ def test_selection_drag_and_escape(monkeypatch):
 
 
 def test_slow_ocr_keeps_qt_responsive_and_shows_coordinates(monkeypatch, tmp_path):
+    monkeypatch.delenv('OPENAI_API_KEY',raising=False)
     monkeypatch.setattr('gamelens.mvp_ui.exclude',lambda *_:None)
     began, release = threading.Event(), threading.Event()
     class OCR:
@@ -101,10 +102,14 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
     def save(dialog):
         dialog.interval.setValue(750)
         dialog.confidence.setValue(80)
+        dialog.model.setText('test-model')
+        dialog.stable.setValue(500)
+        dialog.enabled.setChecked(False)
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(SettingsDialog,'exec',save)
     window.configure()
-    assert window.options == MVPOptions(750,80)
+    assert window.options == MVPOptions(750,80,False,'test-model',500)
+    assert 'Tradução OFF' in window.translation_label.text()
     assert window.session.interval == .75
     assert window.table.rowCount() == 1 and len(window.preview.detections) == 1
     assert window.session.thread is None
@@ -116,7 +121,7 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
         return QDialog.DialogCode.Rejected
     monkeypatch.setattr(SettingsDialog,'exec',cancel)
     window.configure()
-    assert window.options == MVPOptions(750,80) and path.read_text() == saved
+    assert window.options == MVPOptions(750,80,False,'test-model',500) and path.read_text() == saved
     window.apply_options(MVPOptions())
     assert window.table.rowCount() == 2 and len(window.preview.detections) == 2
     window.close()
