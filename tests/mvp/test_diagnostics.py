@@ -51,7 +51,7 @@ def test_button_uses_same_provider_and_model_no_autocall_or_repeated_clicks(monk
         return response(req, {'input_tokens': 120, 'output_tokens': 14, 'total_tokens': 134})
     monkeypatch.setattr('gamelens.translator.request.urlopen', urlopen)
     path = tmp_path/'settings.json'
-    MVPOptions(model='configured-test-model', price_model='configured-test-model', translation_enabled=False).save(path)
+    MVPOptions(translation_backend='openai', model='configured-test-model', price_model='configured-test-model', translation_enabled=False).save(path)
     window = MVPWindow(settings_path=path)
     provider = window.translation.provider
     try:
@@ -88,7 +88,7 @@ def test_key_presence_does_not_mean_authentication_and_missing_key_never_calls_a
     if present: monkeypatch.setenv('OPENAI_API_KEY', '')
     else: monkeypatch.delenv('OPENAI_API_KEY', raising=False)
     monkeypatch.setattr('gamelens.translator.request.urlopen', lambda *a, **k: pytest.fail('Não deve chamar a API sem chave utilizável.'))
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         assert session.key_detected is present
         assert session.last_attempt.startswith('Nenhuma tentativa')
@@ -127,7 +127,7 @@ def test_http_causes_classified_only_from_received_response_and_no_key_echo(monk
         def wait(self, seconds): return False
     provider = OpenAIProvider()
     with pytest.raises(TranslationError) as caught:
-        provider.translate([], MVPOptions(), NoWait(), lambda: True)
+        provider.translate([], MVPOptions(translation_backend='openai'), NoWait(), lambda: True)
     assert caught.value.kind == kind and len(count) == calls
     assert 'test-only-private-marker' not in str(caught.value)
 
@@ -136,7 +136,7 @@ def test_http_causes_classified_only_from_received_response_and_no_key_echo(monk
 def test_usage_is_reported_only_when_api_supplies_valid_counts(monkeypatch, usage, expected):
     monkeypatch.setenv('OPENAI_API_KEY', 'test-only-key')
     monkeypatch.setattr('gamelens.translator.request.urlopen', lambda req, **kwargs: response(req, usage))
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         session.test_translation()
         spin(lambda: session.active_batch is None)
@@ -162,7 +162,7 @@ def test_diagnostic_failure_keeps_ocr_and_qt_alive(monkeypatch, tmp_path, caplog
     class OCR:
         def recognize(self, image, origin, **kwargs): return [Detection('こんにちは', Rect(10, 10, 200, 30), .99)]
     path = tmp_path/'settings.json'
-    MVPOptions(interval_ms=100, translation_enabled=False).save(path)
+    MVPOptions(translation_backend='openai', interval_ms=100, translation_enabled=False).save(path)
     worker = OCRSession(OCR, Capture)
     window = MVPWindow(worker, path)
     ticks = []
@@ -199,7 +199,7 @@ def test_model_change_cancels_old_test_response_without_changing_configured_mode
         assert release.wait(2)
         return response(req)
     monkeypatch.setattr('gamelens.translator.request.urlopen', delayed)
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         session.test_translation()
         assert started.wait(1)
@@ -224,7 +224,7 @@ def test_explicit_success_reenables_provider_without_changing_options(monkeypatc
             raise HTTPError('https://api.openai.com', 429, 'test', {}, BytesIO(b'{"error":{"code":"insufficient_quota"}}'))
         return response(req)
     monkeypatch.setattr('gamelens.translator.request.urlopen', transport)
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     options, provider = session.options, session.provider
     try:
         session.test_translation()
@@ -245,7 +245,7 @@ def test_invalid_response_can_report_api_usage_without_claiming_success(monkeypa
         return BytesIO(json.dumps({'status': 'incomplete', 'usage': {
             'input_tokens': 12, 'output_tokens': 20, 'total_tokens': 32}}).encode())
     monkeypatch.setattr('gamelens.translator.request.urlopen', transport)
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         session.test_translation()
         spin(lambda: session.active_batch is None)

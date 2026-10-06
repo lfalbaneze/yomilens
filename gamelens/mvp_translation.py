@@ -1,5 +1,5 @@
-"""Tradução independente do OCR. Estado na thread Qt; somente HTTPS no worker."""
-from dataclasses import dataclass
+"""Tradução independente do OCR. Estado na thread Qt; somente HTTP no worker."""
+from dataclasses import dataclass, replace
 import logging
 import os
 import queue
@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Signal, QTimer
 from .core import Tracker, TranslationCache, Job
 from .translator import OpenAIProvider, TranslationError, TranslationResult, validate_response
 from .usage import UsageBudget
+from .ollama_translation import OllamaProvider, SOURCE_LANGUAGES
 
 
 logger = logging.getLogger('gamelens.mvp')
@@ -36,7 +37,9 @@ class TranslationSession(QObject):
         super().__init__(parent)
         self.options = options
         self.budget = UsageBudget(options, self.changed.emit)
-        self.provider = provider or OpenAIProvider(self.budget)
+        self.provider = provider or (OllamaProvider() if options.provider == 'ollama' else OpenAIProvider(self.budget))
+        if isinstance(self.provider, OpenAIProvider) and options.provider != 'openai':
+            raise ValueError('OpenAI exige seleção explícita do provedor.')
         if isinstance(self.provider, OpenAIProvider):
             self.provider.budget = self.budget
         self.clock = clock
@@ -67,7 +70,7 @@ class TranslationSession(QObject):
         return 'OPENAI_API_KEY' in os.environ
 
     def submit(self, batch):
-        reason = self.budget.reason(batch.options)
+        reason = self.request_blocked
         if reason:
             self.last_attempt = reason
             if batch.diagnostic:
@@ -79,7 +82,7 @@ class TranslationSession(QObject):
             self.changed.emit()
             return False
         self.active_batch = batch
-        self.last_attempt = f'Em andamento ({"teste" if batch.diagnostic else "jogo"}) • modelo: {batch.options.model}'
+        self.last_attempt = f'Em andamento ({"teste" if batch.diagnostic else "jogo"}) • {batch.options.provider} • modelo: {batch.options.translation_model}'
         self.inbox.put_nowait(batch)
         if self.thread is None:
             self.thread = threading.Thread(target=self.run, daemon=True, name='traducao-api')
@@ -90,15 +93,23 @@ class TranslationSession(QObject):
     def test_translation(self):
         if self.shutdown.is_set() or self.active_batch is not None:
             return False
-        self.test_result = {'state': 'Em andamento', 'translation': '', 'model': self.options.model, 'elapsed': None, 'usage': {}}
+        self.test_result = {'state': 'Em andamento', 'translation': '', 'model': self.options.translation_model, 'elapsed': None, 'usage': {}}
         job = Job(uuid.uuid4().hex, uuid.uuid4().hex, 0, TEST_PHRASE, (), 'test')
-        batch = TranslationBatch((job,), (job,), {}, self.options, self.provider, threading.Event(), diagnostic=True)
+        # A frase deste botão é sempre japonesa, independentemente da origem selecionada para o jogo.
+        options = replace(self.options, source_language='ja')
+        batch = TranslationBatch((job,), (job,), {}, options, self.provider, threading.Event(), diagnostic=True)
         return self.submit(batch)
+
+    @property
+    def request_blocked(self):
+        return self.budget.reason(self.options) if self.options.provider == 'openai' else ''
 
     @property
     def notice(self):
         if not self.options.translation_enabled:
             return 'Tradução OFF — captura e OCR continuam funcionando.'
+        if self.options.provider == 'ollama':
+            return self.warning or f'Tradução local ON — {SOURCE_LANGUAGES[self.options.source][0]} → pt-BR. Sem chave, sem API paga, sem fallback.'
         if not os.environ.get('OPENAI_API_KEY', '').strip():
             return MISSING_KEY
         return self.budget.reason(self.options) or self.warning or 'Tradução ON — idioma automático → português brasileiro. Somente texto é enviado à OpenAI.'
@@ -129,16 +140,17 @@ class TranslationSession(QObject):
         self.changed.emit()
 
     def configure(self, options):
-        reset = (options.model, options.translation_enabled, options.ocr_language) != (self.options.model, self.options.translation_enabled, self.options.ocr_language)
-        model_changed = (options.model, options.ocr_language) != (self.options.model, self.options.ocr_language)
+        provider_changed = options.provider != self.options.provider
+        model_changed = (options.translation_model, options.source, options.provider, options.ocr_language) != (self.options.translation_model, self.options.source, self.options.provider, self.options.ocr_language)
+        reset = model_changed or options.translation_enabled != self.options.translation_enabled
         self.options = options
         self.budget.configure(options)
         self.tracker.stable = options.stable_ms/1000
         if reset:
             self.invalidate()
             self.warning = ''
-            if isinstance(self.provider, OpenAIProvider) and self.provider.disabled:
-                self.provider = OpenAIProvider(self.budget)
+            if provider_changed or (isinstance(self.provider, OpenAIProvider) and self.provider.disabled):
+                self.provider = OllamaProvider() if options.provider == 'ollama' else OpenAIProvider(self.budget)
             if model_changed:
                 for block in self.blocks:
                     block.translation, block.status = '', 'Detectado'
@@ -159,7 +171,7 @@ class TranslationSession(QObject):
     def tick(self):
         if self.shutdown.is_set() or not self.running or not self.options.translation_enabled:
             return
-        if not os.environ.get('OPENAI_API_KEY', '').strip() or getattr(self.provider, 'disabled', False):
+        if self.options.provider == 'openai' and (not os.environ.get('OPENAI_API_KEY', '').strip() or getattr(self.provider, 'disabled', False)):
             return
         # ponytail: um único pedido em voo; paralelizar apenas se a latência justificar.
         for block in self.blocks:
@@ -169,7 +181,7 @@ class TranslationSession(QObject):
             self.changed.emit()
             return
         # Com a API bloqueada, percorre todos os blocos para ainda servir o cache local.
-        jobs = self.tracker.jobs(now=self.clock(), limit=len(self.blocks) if self.budget.reason(self.options) else 16)
+        jobs = self.tracker.jobs(now=self.clock(), limit=len(self.blocks) if self.request_blocked else 16)
         missing, keys, unique = [], {}, {}
         for job in jobs:
             key = self.cache.key(job, self.options)
@@ -199,7 +211,7 @@ class TranslationSession(QObject):
             started = time.perf_counter()
             result, message = None, ''
             try:
-                logger.info('TRANSLATION_REQUEST API REQUEST blocks=%s model=%s', len(batch.requests), batch.options.model)
+                logger.info('TRANSLATION_REQUEST %s REQUEST blocks=%s model=%s', batch.options.provider, len(batch.requests), batch.options.translation_model)
                 result = batch.provider.translate(batch.requests, batch.options, batch.cancel,
                                                   lambda: not self.shutdown.is_set() and not batch.cancel.is_set())
                 # Valida o contrato mesmo para implementações futuras de TranslationProvider.
@@ -223,14 +235,14 @@ class TranslationSession(QObject):
         usage = getattr(result, 'usage', {})
         if batch.cancel.is_set():
             result, message = None, 'Tentativa cancelada; resposta não aplicada.'
-        outcome = message or 'Sucesso — resposta de tradução validada.'
-        self.last_attempt = f'{outcome} • modelo: {batch.options.model} • {elapsed:.2f} ms'
+        outcome = message or 'Sucesso — resposta recebida e estrutura validada.'
+        self.last_attempt = f'{outcome} • {batch.options.provider} • modelo: {batch.options.translation_model} • {elapsed:.2f} ms'
         if batch.diagnostic:
             if not message:
                 self.warning = ''
             self.test_result = {'state': outcome, 'translation': result[batch.requests[0].block] if result is not None and not message else '',
-                                'model': batch.options.model, 'elapsed': elapsed, 'usage': usage}
-            logger.info('TRANSLATION_TEST_RESULT model=%s elapsed_ms=%.2f success=%s', batch.options.model, elapsed, int(not message))
+                                'model': batch.options.translation_model, 'elapsed': elapsed, 'usage': usage}
+            logger.info('TRANSLATION_TEST_RESULT provider=%s model=%s elapsed_ms=%.2f success=%s', batch.options.provider, batch.options.translation_model, elapsed, int(not message))
             self.changed.emit()
             return
         values = {batch.keys[j.block]: result[j.block] for j in batch.requests} if result is not None and not message else {}

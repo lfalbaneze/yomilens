@@ -38,7 +38,7 @@ def test_multilingual_settings_models_and_cache(monkeypatch, tmp_path):
     with pytest.raises(ValueError):
         replace(options, overlay_enabled='true').validate()
     job = Job('session', 'block', 1, 'Save', (), 'selected')
-    assert json.loads(TranslationCache.key(job, options))[1:3] == ['auto', 'pt-BR']
+    assert json.loads(TranslationCache.key(job, options))[1:3] == ['ja', 'pt-BR']
 
 
 def test_overlay_coordinates_flags_lifecycle_and_language_invalidation(monkeypatch, tmp_path):

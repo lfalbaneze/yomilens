@@ -1,0 +1,109 @@
+"""TranslateGemma via Ollama loopback; sem proxy, cloud, chave ou fallback."""
+import json
+import logging
+import socket
+import time
+from urllib import request, error
+from .translator import TranslationError, TranslationResult, validate_response
+
+
+OLLAMA_URL = 'http://127.0.0.1:11434'
+OLLAMA_MODEL = 'translategemma:4b'
+SOURCE_LANGUAGES = {
+    'ja': ('Japonês', 'Japanese'), 'en': ('Inglês', 'English'),
+    'es': ('Espanhol', 'Spanish'), 'fr': ('Francês', 'French'),
+    'de': ('Alemão', 'German'), 'ko': ('Coreano', 'Korean'),
+    'zh-Hans': ('Chinês simplificado', 'Chinese (Simplified)'),
+    'ru': ('Russo', 'Russian'), 'ar': ('Árabe', 'Arabic'),
+    'pt-BR': ('Português brasileiro', 'Brazilian Portuguese'),
+}
+
+
+def translation_prompt(text, source):
+    name = SOURCE_LANGUAGES[source][1]
+    # Formato oficial Ollama/TranslateGemma: uma mensagem, duas linhas vazias.
+    return (f'You are a professional {name} ({source}) to Portuguese (pt-BR) translator. '
+            f'Your goal is to accurately convey the meaning and nuances of the original {name} text '
+            'while adhering to Portuguese grammar, vocabulary, and cultural sensitivities.\n'
+            'Produce only the Portuguese translation, without any additional explanations or commentary. '
+            f'Please translate the following {name} text into Portuguese:\n\n\n{text}')
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class OllamaProvider:
+    def __init__(self):
+        self.opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
+        self.availability = 'Ainda não verificado. Clique Testar tradução; nenhum download é feito pelo app.'
+        self.requests = self.input_tokens = self.output_tokens = 0
+
+    def post(self, endpoint, payload):
+        req = request.Request(OLLAMA_URL+endpoint, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                              headers={'Content-Type': 'application/json'})
+        try:
+            with self.opener.open(req, timeout=120) as response:
+                raw = response.read(1_000_001)
+            if len(raw) > 1_000_000:
+                raise TranslationError('Resposta local grande demais.', 'local_response')
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get('error'):
+                raise TranslationError('Ollama retornou uma resposta inválida ou falha de geração.', 'local_response')
+            return data
+        except error.HTTPError as exc:
+            if exc.code == 404:
+                raise TranslationError(f'Modelo local não encontrado. Execute: ollama pull {OLLAMA_MODEL}', 'local_model') from None
+            if 300 <= exc.code < 400:
+                raise TranslationError('Redirecionamento recusado: tradução local só acessa 127.0.0.1.', 'local_redirect') from None
+            raise TranslationError(f'Ollama recusou o pedido (HTTP {exc.code}). Confira o serviço e a memória disponível.', 'local_service') from None
+        except (error.URLError, TimeoutError, socket.timeout) as exc:
+            timeout = isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(getattr(exc, 'reason', None), (TimeoutError, socket.timeout))
+            raise TranslationError('Timeout no Ollama. O modelo pode estar carregando ou sem recursos.' if timeout else
+                                   'Ollama indisponível em 127.0.0.1:11434. Inicie o Ollama local.', 'local_timeout' if timeout else 'local_connection') from None
+        except (ValueError, TypeError):
+            raise TranslationError('Ollama retornou JSON inválido.', 'local_response') from None
+
+    def translate(self, jobs, settings, stop, allowed):
+        def check():
+            if stop.is_set() or not allowed():
+                raise TranslationError('Envio local cancelado.', 'cancelled')
+        usage, translations = {}, {}
+        try:
+            check()
+            info = self.post('/api/show', {'model': OLLAMA_MODEL})
+            if info.get('remote_host') or info.get('remote_model'):
+                raise TranslationError('Modelo cloud/remoto recusado. Instale o TranslateGemma local.', 'local_cloud')
+            if not isinstance(info.get('details'), dict) or not info.get('model_info'):
+                raise TranslationError('Ollama não confirmou os pesos locais do modelo.', 'local_model')
+            self.availability = f'Ollama respondeu; modelo local {OLLAMA_MODEL} disponível.'
+            # ponytail: um bloco por mensagem, como o modelo exige; paralelizar só após medir VRAM/latência.
+            for job in jobs:
+                check()
+                started = time.perf_counter()
+                self.requests += 1
+                data = self.post('/api/chat', {'model': OLLAMA_MODEL, 'stream': False,
+                    'messages': [{'role': 'user', 'content': translation_prompt(job.text, settings.source)}],
+                    'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': 1024}, 'keep_alive': '5m'})
+                for native, common, attribute in (('prompt_eval_count', 'input_tokens', 'input_tokens'), ('eval_count', 'output_tokens', 'output_tokens')):
+                    count = data.get(native)
+                    if type(count) is int and count >= 0:
+                        usage[common] = usage.get(common, 0)+count
+                        setattr(self, attribute, getattr(self, attribute)+count)
+                logging.getLogger('gamelens.mvp').info('LOCAL_TRANSLATION model=%s elapsed_ms=%.2f input_tokens=%s output_tokens=%s',
+                    OLLAMA_MODEL, (time.perf_counter()-started)*1000, data.get('prompt_eval_count') if type(data.get('prompt_eval_count')) is int else 'unknown',
+                    data.get('eval_count') if type(data.get('eval_count')) is int else 'unknown')
+                message = data.get('message')
+                if (data.get('model') != OLLAMA_MODEL or data.get('done') is not True or
+                    data.get('done_reason', 'stop') != 'stop' or not isinstance(message, dict) or message.get('role') != 'assistant'):
+                    raise TranslationError('Resposta local incompleta ou inválida; nenhuma tradução aplicada.', 'local_response')
+                text = message.get('content')
+                translations.update(validate_response({'translations': [{'id': job.block, 'text': text}]}, (job,)))
+            check()
+            return TranslationResult(translations, usage)
+        except TranslationError as exc:
+            exc.usage = usage
+            if exc.kind != 'cancelled':
+                self.availability = str(exc)
+            raise

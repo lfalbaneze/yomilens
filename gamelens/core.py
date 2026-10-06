@@ -220,7 +220,7 @@ class TranslationCache:
 
     @staticmethod
     def key(job, settings):
-        return json.dumps([job.text, getattr(settings, 'source', 'ja'), getattr(settings, 'target', 'pt-BR'), settings.provider, settings.model, sorted(settings.glossary.items()), job.context], ensure_ascii=False)
+        return json.dumps([job.text, getattr(settings, 'source', 'ja'), getattr(settings, 'target', 'pt-BR'), settings.provider, getattr(settings, 'translation_model', settings.model), sorted(settings.glossary.items()), job.context], ensure_ascii=False)
 
     def get(self, key):
         value = self.values.get(key)

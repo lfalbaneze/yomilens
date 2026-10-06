@@ -19,7 +19,7 @@ from tests.mvp.test_diagnostics import app, response, spin
 
 
 def test_cost_cached_tokens_actual_usage_and_budget_validation(tmp_path):
-    options = MVPOptions(budget_usd=.001)
+    options = MVPOptions(translation_backend='openai', budget_usd=.001)
     budget = UsageBudget(options)
     usage = token_usage({'input_tokens': 1000, 'output_tokens': 200, 'total_tokens': 1200,
                          'input_tokens_details': {'cached_tokens': 600}})
@@ -48,7 +48,7 @@ def test_limit_stops_game_and_test_cache_survives_pause_stop_off_and_provider_re
         return response(req, {'input_tokens': 100, 'output_tokens': 100, 'total_tokens': 200})
     monkeypatch.setattr('gamelens.translator.request.urlopen', transport)
     now = [0.0]
-    session = TranslationSession(MVPOptions(budget_usd=.0001), clock=lambda: now[0])
+    session = TranslationSession(MVPOptions(translation_backend='openai', budget_usd=.0001), clock=lambda: now[0])
     session.timer.stop()
     a = Detection('こんにちは', Rect(10, 10, 100, 30), .99)
     try:
@@ -94,7 +94,7 @@ def test_stale_cancelled_reply_counts_with_original_model_and_rates(monkeypatch)
         assert release.wait(2)
         return response(req, {'input_tokens': 1000, 'output_tokens': 500, 'total_tokens': 1500})
     monkeypatch.setattr('gamelens.translator.request.urlopen', transport)
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         session.test_translation()
         assert began.wait(1)
@@ -114,7 +114,7 @@ def test_stale_cancelled_reply_counts_with_original_model_and_rates(monkeypatch)
 def test_budget_blocked_cache_after_sixteen_uncached_boxes_is_still_used(monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'test-only-key')
     monkeypatch.setattr('gamelens.translator.request.urlopen', lambda *a, **k: pytest.fail('Limite zero não envia.'))
-    session = TranslationSession(MVPOptions(budget_usd=0), clock=lambda: 1.0)
+    session = TranslationSession(MVPOptions(translation_backend='openai', budget_usd=0), clock=lambda: 1.0)
     session.timer.stop()
     try:
         session.set_running(True)
@@ -143,7 +143,7 @@ def test_unknown_consumption_blocks_new_calls_and_retry_without_faking_zero(monk
         if failure == 'invalid_json': return BytesIO(b'{')
         return response(req, {'input_tokens': 10} if failure == 'partial_usage' else None)
     monkeypatch.setattr('gamelens.translator.request.urlopen', transport)
-    session = TranslationSession(MVPOptions())
+    session = TranslationSession(MVPOptions(translation_backend='openai'))
     try:
         assert session.test_translation()
         spin(lambda: session.active_batch is None)
@@ -159,7 +159,7 @@ def test_unknown_consumption_blocks_new_calls_and_retry_without_faking_zero(monk
 
 def test_each_http_retry_uses_same_guard_rejected_requests_do_not_invent_tokens(monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'test-only-key')
-    options = MVPOptions()
+    options = MVPOptions(translation_backend='openai')
     budget = UsageBudget(options)
     provider = OpenAIProvider(budget)
     class NoWait:
@@ -186,7 +186,9 @@ def test_ui_prices_limits_saved_and_model_switch_does_not_reuse_wrong_rates(monk
     monkeypatch.delenv('OPENAI_API_KEY', raising=False)
     monkeypatch.setattr('gamelens.mvp_ui.exclude', lambda *_: None)
     monkeypatch.setattr('gamelens.translator.request.urlopen', lambda *a, **k: pytest.fail('Não deve enviar API.'))
-    window = MVPWindow(settings_path=tmp_path/'settings.json')
+    path = tmp_path/'settings.json'
+    MVPOptions(translation_backend='openai').save(path)
+    window = MVPWindow(settings_path=path)
     try:
         assert 'Tokens informados' in window.usage_label.text() and 'US$ 0.000000' in window.usage_label.text()
         dialog = SettingsDialog(window.options)
@@ -227,7 +229,7 @@ def test_budget_blocks_new_api_calls_while_capture_ocr_and_coordinates_continue(
         def recognize(self, image, origin, **kwargs):
             return [Detection('こんにちは', Rect(origin.x+10, origin.y+10, 150, 30), .99)]
     path = tmp_path/'settings.json'
-    MVPOptions(budget_usd=.0001, translation_enabled=False, interval_ms=100).save(path)
+    MVPOptions(translation_backend='openai', budget_usd=.0001, translation_enabled=False, interval_ms=100).save(path)
     worker = OCRSession(OCR, Capture)
     window = MVPWindow(worker, path)
     try:

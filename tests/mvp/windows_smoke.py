@@ -23,7 +23,9 @@ def main():
     parser.add_argument('--monitor',type=int,default=1)
     parser.add_argument('--preview',help='Salvar explicitamente uma prévia da própria interface de teste.')
     parser.add_argument('--select',action='store_true',help='Testar arrasto real do seletor, movendo/restaurando o cursor brevemente.')
-    parser.add_argument('--translate',action='store_true',help='Usar a OpenAI real; exige OPENAI_API_KEY e consome API.')
+    providers = parser.add_mutually_exclusive_group()
+    providers.add_argument('--translate',action='store_true',help='Usar a OpenAI real; exige OPENAI_API_KEY e consome API.')
+    providers.add_argument('--local',action='store_true',help='Usar Ollama/TranslateGemma reais, sem chave nem API paga.')
     args = parser.parse_args()
     if args.translate and not os.environ.get('OPENAI_API_KEY','').strip():
         parser.error('--translate exige OPENAI_API_KEY. Nenhuma tradução simulada será usada.')
@@ -34,7 +36,8 @@ def main():
     temporary_settings = tempfile.TemporaryDirectory()
     settings_path = Path(temporary_settings.name)/'settings.json'
     # Smoke OCR não consome API mesmo quando há chave real no ambiente.
-    MVPOptions(translation_enabled=args.translate).save(settings_path)
+    enabled = args.translate or args.local
+    MVPOptions(translation_enabled=enabled, translation_backend='openai' if args.translate else 'ollama').save(settings_path)
     window = MVPWindow(settings_path=settings_path)
     source = JapaneseSample()
     source.setWindowFlags(source.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -43,7 +46,7 @@ def main():
     with mss.MSS() as capture:
         monitor = capture.monitors[args.monitor]
     position(source.winId(),Rect(monitor['left']+30,monitor['top']+60,1000,380))
-    state = {'phase':0,'result':None,'ticks':0,'deadline':time.monotonic()+90}
+    state = {'phase':0,'result':None,'ticks':0,'deadline':time.monotonic()+(240 if args.local else 90)}
     def finish(ok,message):
         if state['result'] is not None:
             return
@@ -89,8 +92,8 @@ def main():
             finish(False,window.status_label.text())
             return
         text = '\n'.join(window.table.item(r,1).text() for r in range(window.table.rowCount()))
-        translated = not args.translate or (bool(window.translation.blocks) and all(b.translation for b in window.translation.blocks))
-        if args.translate and any(b.error for b in window.translation.blocks):
+        translated = not enabled or (bool(window.translation.blocks) and all(b.translation for b in window.translation.blocks))
+        if enabled and any(b.error for b in window.translation.blocks):
             finish(False,window.translation.notice)
             return
         if state['phase'] == 0 and 'こんにちは' in text and window.timings.get('skipped',0) >= 3 and translated:
@@ -129,7 +132,7 @@ def main():
             source.scenario(0)
             state['phase'] = 7
         elif state['phase'] == 7 and 'こんにちは、旅人' in text and translated:
-            if args.translate:
+            if enabled:
                 assert all(b.status == 'Cache' for b in window.translation.blocks)
             if args.preview:
                 window.grab().save(args.preview)
@@ -137,10 +140,10 @@ def main():
             assert window.preview.image is None and window.table.rowCount() == 0
             forbidden = ('gamelens.engine','gamelens.ui')
             assert not any(name in sys.modules for name in forbidden)
-            if not args.translate:
+            if not enabled:
                 assert window.translation.thread is None
             assert not window.overlays
-            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.'))
+            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('Ollama local real e cache passaram.' if args.local else 'OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.'))
     timer = QTimer()
     def guarded_check():
         try:

@@ -48,7 +48,7 @@ class TestProvider:
 def session(monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'test-only-key')
     clock = [0.0]
-    value = TranslationSession(MVPOptions(), TestProvider(), clock=lambda: clock[0])
+    value = TranslationSession(MVPOptions(translation_backend='openai'), TestProvider(), clock=lambda: clock[0])
     value.timer.stop()
     value.set_running(True)
     value.test_clock = clock
@@ -217,7 +217,7 @@ def test_snapshot_preserves_all_boxes_and_actual_coordinates(session):
 def test_translation_off_and_missing_key_keep_ocr_blocks(monkeypatch, enabled, key):
     if key: monkeypatch.setenv('OPENAI_API_KEY','test-only-key')
     else: monkeypatch.delenv('OPENAI_API_KEY',raising=False)
-    session = TranslationSession(MVPOptions(translation_enabled=enabled), TestProvider())
+    session = TranslationSession(MVPOptions(translation_backend='openai', translation_enabled=enabled), TestProvider())
     session.timer.stop()
     session.set_running(True)
     session.observe([detection('こんにちは')])
@@ -270,7 +270,7 @@ def test_slow_api_keeps_capture_ocr_and_qt_running(monkeypatch, tmp_path):
     class OCR:
         def recognize(self,image,origin,**kwargs): return [detection('こんにちは')]
     options_path = tmp_path/'settings.json'
-    MVPOptions(interval_ms=100,stable_ms=100).save(options_path)
+    MVPOptions(translation_backend='openai', interval_ms=100,stable_ms=100).save(options_path)
     worker = OCRSession(OCR,Capture)
     window = MVPWindow(worker,options_path,provider)
     ticks = []

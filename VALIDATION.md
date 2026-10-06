@@ -1,6 +1,49 @@
 ﻿# Validação do MVP — 6 de outubro de 2026
 
-Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue e tradução OpenAI opcional por bloco, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`.
+Esta documentação se refere à entrada `python -m gamelens`: uma região com captura + OCR multilíngue, tradução Ollama local por padrão e OpenAI como opção paga explícita, sobre o texto original. A documentação antiga foi preservada em `docs/previous-version/`. As etapas abaixo preservam o histórico; o comportamento atual está na sexta etapa.
+
+## Sexta etapa: Ollama local, TranslateGemma 4B e avaliação real
+
+O código existente foi inspecionado antes das alterações. Captura, OCR, overlay, worker, tracker, cache e proteção contra respostas antigas foram reaproveitados. Não há múltiplas regiões, tela inteira, fallback pago nem mudança automática de modelo. Configurações antigas preservam modelo/tarifas/teto OpenAI, mas arquivos sem provedor explícito agora usam o padrão local. A origem local é manual, inicialmente japonês; o destino é `pt-BR`.
+
+### Validado automaticamente, com transportes controlados
+
+`python -m pytest -q --tb=short tests`: **122 testes passaram**. A suíte proíbe HTTP real e preserva a regressão OpenAI. Novos testes cobrem o template oficial com uma mensagem de usuário e duas linhas vazias, um pedido por texto, associação de IDs, URL fixa loopback, recusa de proxy/redirecionamento/modelo cloud e erros sanitizados. Local funciona sem consultar chave OpenAI, com teto pago zero e mesmo após consumo pago incompleto; falha local nunca chama o provedor pago. Contadores pagos são preservados na troca.
+
+Cache inclui provedor/modelo/origem; mudar origem invalida respostas antigas. Foram exercitados worker atrasado, erro sem interromper captura/OCR, coordenadas negativas, reutilização de OCR e cancelamento entre textos. O botão de teste não chama ao abrir, bloqueia repetições e traduz japonês mesmo quando outra origem está selecionada para o jogo, sem alterar essa configuração. Testes controlados verificam A em voo após B, letra por letra e cache; não são avaliação linguística.
+
+`pip check`, `compileall` e `git diff --check` passaram. Prévias da própria janela Qt (`ui-preview.png`, `settings-preview.png`) foram geradas e conferidas visualmente, sem capturar outras janelas do desktop. O botão real recebeu a saudação portuguesa em **3.745,42 ms**, sem captura iniciada ou pedidos pagos. A configuração local esconde as tarifas; escolher OpenAI revela os campos pagos com rolagem e mantém os botões Salvar/Cancelar visíveis.
+
+### Validado com serviço e modelo locais reais
+
+- Windows, Python 3.12.2 x64, **Ollama 0.35.1**, **32 GB RAM**, **NVIDIA RTX 4060 Ti, 8188 MiB VRAM**. Pacotes Python preservados, sem nova dependência. Runtime oficial portátil verificado pelo SHA256 publicado: `dc50b9ca7f9023c86525012632cd1615b093d0407987444a7f62ecab617e8e93`.
+- `translategemma:4b`, **4.3B, Q4_K_M, 3.298.875.707 bytes**; digest `c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1`. Downloads/cache/logs em `.local-ollama/`, ignorada pelo Git; pesos não entram na entrega.
+- Serviço iniciado oculto com `OLLAMA_HOST=127.0.0.1:11434`, `OLLAMA_NO_CLOUD=1`. Listener real confirmado somente em **127.0.0.1:11434**; versões e modelo confirmados por `/api/version` e `/api/tags`. Nenhuma porta foi aberta no firewall. O helper também passou ao reutilizar esse listener local existente; seus ramos de início do zero e recusa de listener público não foram ensaiados nativamente.
+- `python -m tests.mvp.local_evaluation`: **seis textos japoneses reais**, via `OllamaProvider.translate`, sem chave ou chamada OpenAI. Uma tentativa inicial por here-string PowerShell perdeu os caracteres japoneses; foi descartada como validação do idioma. Os dados abaixo vieram da repetição com arquivo UTF-8 correto, sem trocar modelo, adicionar dicionário ou alterar template.
+
+| Original | Saída efetivamente recebida | Tempo quente | Tokens entrada/saída |
+|---|---|---|---|
+| こんにちは、旅人。村へようこそ。 | Olá, viajante. Bem-vindo à vila. | 204,83 ms | 88 / 12 |
+| この剣は百ゴールドです。 | Este espada custa 100 ouro. | 211,71 ms | 85 / 12 |
+| セーブ | Salvar | 79,96 ms | 80 / 3 |
+| ロード | Rota | 81,85 ms | 79 / 2 |
+| ゲームを終了しますか？ | Deseja encerrar o jogo? | 187,94 ms | 84 / 9 |
+| 私はメダロットが大好きです。 | Eu adoro os Medaロット. | 155,47 ms | 86 / 9 |
+
+Após descarregar o modelo com `ollama stop translategemma:4b`, a primeira frase levou **3.688,80 ms** incluindo recarga; as seguintes, **64,99–188,93 ms**, com as mesmas saídas. Tempos medem a chamada inteira do provedor, incluindo verificação do modelo e geração. São amostras desta máquina, sem promessa para CPU ou outros PCs. Tokens são os números retornados pelo Ollama, não estimativas; custo de API local zero não significa energia/hardware gratuitos.
+
+**Resultado linguístico: experimental.** A saudação, “Salvar” e a pergunta de saída ficaram úteis; houve erro gramatical em “Este espada”, tradução inadequada de `ロード` para um menu de carregar e nome parcialmente japonês. Não foi declarado sucesso de qualidade geral, nem implementada/testada detecção automática local. Sem contexto do jogo, palavras ambíguas e nomes são uma limitação concreta do 4B.
+
+- `python -m tests.mvp.windows_smoke --local --monitor 2`: **passou com MSS, PaddleOCR, Qt e Ollama reais**, origem negativa, texto estático sem OCR repetido, troca/remoção de texto, letra por letra, menus, cache de reaparição e Pause/Start/Stop. Primeiro lote de quatro blocos: **827,93 ms tradução**, captura **12,93 ms**, OCR **329,43 ms**, total aproximado **1.607 ms**. Lotes seguintes: dois blocos **344,29 ms**, um bloco **189,70 ms**. Traduções individuais observadas ~69–506 ms.
+- O smoke local confirma funcionamento de captura→OCR→tradução→overlay e cache no demo. A exclusão de um overlay opaco dos pixels capturados foi validada anteriormente pelo teste real `windows_multilingual`; o código de overlay não mudou nesta etapa. Não confundir o smoke com teste físico de cliques ou com jogo comercial.
+
+### API paga e testes ainda pendentes
+
+**OpenAI real: não testada nesta execução.** Nenhuma chamada paga foi feita, e nenhuma credencial foi consultada ou impressa pelo agente. A integração e o orçamento existentes passaram somente pela regressão controlada. A opção paga exige seleção explícita; local não precisa de `OPENAI_API_KEY`.
+
+**Medabots/OBS: ainda não validado.** O usuário está considerando um Medabots japonês no OBS; nenhum título/cena foi escolhido e aberto para esta execução. O [roteiro no README](README.md#roteiro-completo-no-windows-com-o-provedor-selecionado) orienta testar na prévia: original reconhecido, tradução sobre a caixa, A atrasado depois de B, letra por letra, cache, desaparecimento e captura sem realimentação. Cliques físicos, DPI misto, retângulo cruzando monitores, qualidade em fontes do jogo, CPU sem GPU, FPS/VRAM durante jogo+OBS e visibilidade na transmissão continuam pendentes. Overlay sobre a prévia é uma janela do desktop, não uma fonte adicionada automaticamente à cena OBS.
+
+Instalação e formato foram conferidos em fontes oficiais: [Ollama Windows](https://docs.ollama.com/windows), [TranslateGemma 4B e template](https://ollama.com/library/translategemma:4b), [API chat](https://docs.ollama.com/api/chat), [configuração loopback/cloud](https://docs.ollama.com/faq). A [licença incluída nos pesos](https://ollama.com/library/translategemma:4b/blobs/3e2c24001f9e) foi consultada: termos Gemma, com obrigações de redistribuição, não MIT. Esta entrega fornece código e instruções de download, **sem redistribuir pesos**; consulte os [termos oficiais atuais](https://ai.google.dev/gemma/terms) antes de redistribuição.
 
 ## Quinta etapa: tokens, custo estimado e limite local
 

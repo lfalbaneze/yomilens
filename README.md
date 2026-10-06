@@ -2,9 +2,9 @@
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
-Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR pela API OpenAI → sobreposição nas caixas originais**. O painel também mostra original, tradução, confiança, coordenadas, ID e status. Sem chave, captura e OCR continuam funcionando normalmente, mas não há texto traduzido no overlay.
+Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR → sobreposição nas caixas originais**. O padrão é **Ollama local com `translategemma:4b`**, sem chave ou cobrança de API. OpenAI permanece uma opção paga explícita. Uma falha local **nunca aciona OpenAI automaticamente**. O painel mostra original, tradução, confiança, coordenadas, ID e status.
 
-Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: japonês; chinês/japonês/inglês; latinos (inglês, espanhol, francês, alemão, português etc.); coreano; russo/ucraniano; outros cirílicos; árabe/persa/urdu; hindi/nepalês; tailandês; grego; tâmil; telugu; georgiano. A tradução detecta automaticamente o idioma de cada texto reconhecido. **A seleção do modelo OCR é manual**: não existe um único modelo que reconheça todos esses alfabetos automaticamente. O padrão japonês preserva o teste anterior. A cobertura é a dos modelos oficiais instalados; não é garantia de reconhecer literalmente qualquer idioma, fonte ou texto misto. Consulte a [cobertura multilíngue oficial do PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
+Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: japonês; chinês/japonês/inglês; latinos (inglês, espanhol, francês, alemão, português etc.); coreano; russo/ucraniano; outros cirílicos; árabe/persa/urdu; hindi/nepalês; tailandês; grego; tâmil; telugu; georgiano. **A seleção do modelo OCR é manual**. No Ollama, selecione também **Idioma de origem local**: não há detecção automática implementada. Japonês → português brasileiro foi exercitado com o modelo real; outros pares ainda precisam de validação. OpenAI continua pedindo identificação da origem por bloco. A cobertura depende dos modelos oficiais instalados e não garante literalmente qualquer idioma, fonte ou texto misto. Consulte a [cobertura multilíngue oficial do PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
 
 ## Abrir com dois cliques
 
@@ -19,7 +19,7 @@ Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois 
 powershell -ExecutionPolicy Bypass -File .\criar-atalhos.ps1
 ```
 
-Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. Os atalhos leem `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão. O OCR continua funcionando sem chave. As instruções de configuração abaixo permanecem válidas.
+Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. Inicie o Ollama antes de usar a tradução local. Somente a opção OpenAI usa `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão.
 
 Verificação nativa dos atalhos (abre e fecha apenas as janelas iniciadas pelo próprio teste):
 
@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File .\tests\mvp\windows_shortcut.ps1 -Demo
 
 ## Instalar no Windows PowerShell
 
-Requisitos: Windows 10 2004+ ou Windows 11, Python **3.12 x64**, desktop desbloqueado/interativo. O reconhecimento usa CPU; não precisa de CUDA.
+Requisitos para OCR + Ollama: Windows 10 **22H2+** ou Windows 11, Python **3.12 x64**, desktop desbloqueado/interativo. O reconhecimento usa CPU; não precisa de CUDA. A tradução local usa os recursos disponíveis de CPU/GPU; o desempenho medido em uma RTX 4060 Ti não representa computadores sem GPU. Veja os [requisitos oficiais do Ollama no Windows](https://docs.ollama.com/windows).
 
 ```powershell
 Set-Location 'C:\Users\user\Desktop\OCR'
@@ -41,7 +41,35 @@ py -3.12 -m venv .venv
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-O ambiente `.venv` e os modelos já foram preparados nesta máquina. Para executar aqui, basta o último comando. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual. Para traduzir, configure a chave abaixo.
+O ambiente `.venv` e os modelos OCR já foram preparados nesta máquina. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual.
+
+## Tradução local sem API paga
+
+1. Instale o [Ollama oficial para Windows](https://ollama.com/download/windows). Reabra o PowerShell se `ollama` não estiver no PATH.
+2. Inicie o serviço local e baixe o modelo (cerca de **3,3 GB**):
+
+```powershell
+Set-Location 'C:\Users\user\Desktop\OCR'
+powershell -ExecutionPolicy Bypass -File .\iniciar-ollama-local.ps1
+ollama pull translategemma:4b
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+3. Em **Configurações**, escolha **Ollama local**, **Idioma de origem local: Japonês** e **OCR: Japonês**. Salve, clique **Testar tradução** e confira o resultado. Depois selecione a região com texto, mantendo tradução e sobreposição ON. **Nenhuma chave OpenAI é necessária.**
+
+Nesta máquina, o runtime portátil e o modelo já foram baixados em `.local-ollama/`, ignorada pelo Git. O script encontra esse runtime; basta iniciar o serviço e abrir YomiLens, sem repetir instalação/download. Em outras máquinas, use o instalador e o comando `ollama pull` acima.
+
+O cliente usa exclusivamente **`http://127.0.0.1:11434`**, sem proxies, redirecionamentos ou destinos configuráveis. O script inicia com `OLLAMA_HOST=127.0.0.1:11434` e `OLLAMA_NO_CLOUD=1`, sem abrir firewall, e recusa um serviço já exposto fora do loopback. O provedor confirma metadados de pesos locais e recusa modelos cloud. Consulte a [configuração oficial do serviço local](https://docs.ollama.com/faq). Ollama ausente, modelo ausente, timeout e respostas inválidas aparecem no diagnóstico; o OCR continua funcionando.
+
+O formato segue o [prompt oficial do TranslateGemma no Ollama](https://ollama.com/library/translategemma:4b): **uma mensagem de usuário por texto**, nomes e códigos de origem/destino, duas linhas vazias antes do texto. Não há prompt de sistema, histórico nem schema JSON enviado ao modelo local. O modelo permanece `translategemma:4b`; não é substituído para contornar erros. Tokens retornados pelo Ollama são contagem de processamento local, **sem cobrança de API**; ainda há uso de memória, energia e CPU/GPU.
+
+**Qualidade experimental:** na avaliação real, `ロード` virou “Rota”, uma frase produziu “Este espada custa 100 ouro.” e um nome ficou parcialmente em japonês. O teste confirma funcionamento, não precisão linguística. Tempos, saídas e limitações estão em [VALIDATION.md](VALIDATION.md).
+
+Para compartilhar, envie o código/ZIP do Git e estas instruções. Cada amigo instala as dependências e baixa seus próprios modelos. Não envie `.venv`, `.models`, `.local-ollama`, logs, configurações pessoais ou credenciais. O repositório privado exige acesso para clonar. **Pesos não são redistribuídos pelo projeto**: TranslateGemma usa os [termos Gemma incluídos no modelo](https://ollama.com/library/translategemma:4b/blobs/3e2c24001f9e), não uma licença MIT; revise também os [termos oficiais atuais](https://ai.google.dev/gemma/terms) antes de redistribuir derivados/pesos.
+
+## OpenAI: opção paga explícita
+
+Escolha **Configurações → Provedor: OpenAI** para usar a integração existente. Essa escolha revela modelo, tarifas e limite de custo. Não existe fallback do Ollama para esta opção.
 
 ## Configurar a API key e traduzir
 
@@ -71,31 +99,33 @@ Alternativa: `.\.venv\Scripts\python.exe -m gamelens.mvp_demo`.
 
 ## Diagnosticar e testar a tradução real
 
-O painel **Diagnóstico da tradução** mostra a presença de `OPENAI_API_KEY`, o modelo configurado e a última tentativa desta abertura. **“Chave detectada” significa somente que a variável existe no processo**, inclusive se estiver vazia; não confirma autenticação, saldo nem acesso ao modelo. Se configurar a variável do Windows depois de abrir o app, feche e abra novamente para herdar o ambiente atualizado. Nunca exiba/envie a chave ou copie seu conteúdo para relatórios.
+O painel **Diagnóstico da tradução** mostra provedor, modelo e última tentativa. No modo local, mostra origem selecionada e disponibilidade do serviço/modelo após a tentativa; não consulta chave OpenAI nem afirma disponibilidade antes de testar. Na opção OpenAI, **“Chave detectada” significa somente que a variável existe no processo**, inclusive vazia; não confirma autenticação, saldo nem acesso ao modelo. Se configurar a variável do Windows depois de abrir o app, feche e abra novamente para herdar o ambiente atualizado. Nunca exiba/envie a chave ou copie seu conteúdo para relatórios.
 
-Clique **Testar tradução** para enviar `こんにちは、旅人。村へようこそ。` ao **mesmo provedor, modelo e worker usados no jogo**. Esse teste funciona mesmo com captura parada ou tradução automática OFF; não entra no overlay nem no cache das frases do jogo. Usa a API e **pode gerar cobrança**. Nenhum teste é enviado ao abrir o aplicativo. O botão fica bloqueado enquanto há uma tentativa em andamento; o OCR continua funcionando. Mudanças de modelo/configuração ou Pause/Stop podem cancelar a tentativa; uma resposta cancelada não é apresentada como sucesso.
+Clique **Testar tradução** para enviar `こんにちは、旅人。村へようこそ。` ao **mesmo provedor, modelo e worker usados no jogo**, sempre japonês → pt-BR, sem alterar a origem escolhida para o jogo. Funciona mesmo com captura parada ou tradução automática OFF; não entra no overlay nem no cache do jogo. **Ollama usa recursos locais; somente OpenAI pode gerar cobrança de API.** Nenhum teste é enviado ao abrir o aplicativo. O botão fica bloqueado enquanto há uma tentativa em andamento; o OCR continua funcionando. Mudanças de configuração ou Pause/Stop podem cancelar a tentativa; uma resposta cancelada não é apresentada como sucesso.
 
-O resultado mostra original, tradução, modelo realmente usado, tempo da tentativa (inclui retentativas se houver) e os tokens de entrada/saída/total **somente quando informados pela API**. Um sucesso significa que esta resposta foi recebida e validada; não garante chamadas futuras nem qualidade linguística.
+O resultado mostra original, tradução, modelo realmente usado, tempo da tentativa (inclui retentativas se houver) e tokens de entrada/saída/total **somente quando informados pelo serviço**. Um sucesso significa resposta recebida e estrutura validada; não garante chamadas futuras nem qualidade linguística.
 
-Erros são classificados pelo HTTP e pelos códigos estruturados recebidos: chave ausente/vazia, autenticação, saldo/quota, limite temporário, modelo/acesso, permissão, timeout/conexão e resposta inválida. Um 429 sem código específico informa que a causa não foi identificada. O corpo bruto do erro e `error.message` não são exibidos nem registrados, pois podem repetir credenciais. Falhas não interrompem o OCR. Retentativas continuam limitadas a três quando o consumo permite; timeout/conexão/5xx sem contagem completa bloqueiam novos envios, inclusive retentativas. Quota/gastos/autenticação/modelo e 429 não identificado não são reenviados automaticamente. Um teste explícito bem-sucedido permite retomar o provedor após corrigir acesso/quota. As categorias seguem a [documentação oficial OpenAI de erros](https://developers.openai.com/api/docs/guides/error-codes); contagens vêm de `usage`, conforme a [documentação oficial de tokens](https://developers.openai.com/api/docs/guides/token-counting).
+No Ollama, erros distinguem serviço inacessível, modelo ausente, modelo cloud recusado, timeout e resposta inválida/incompleta. Não há retentativa automática local. Na OpenAI, erros são classificados pelo HTTP e códigos estruturados: chave ausente/vazia, autenticação, saldo/quota, limite temporário, modelo/acesso, permissão, timeout/conexão e resposta inválida. Um 429 sem código específico informa que a causa não foi identificada. Corpos brutos e `error.message` não são exibidos nem registrados. Falhas não interrompem o OCR. Retentativas OpenAI continuam limitadas a três quando o consumo permite; timeout/conexão/5xx sem contagem completa bloqueiam novos envios. Quota/gastos/autenticação/modelo e 429 não identificado não são reenviados automaticamente. Um teste explícito bem-sucedido permite retomar o provedor após corrigir acesso/quota. As categorias seguem a [documentação oficial OpenAI de erros](https://developers.openai.com/api/docs/guides/error-codes); contagens vêm de `usage`, conforme a [documentação oficial de tokens](https://developers.openai.com/api/docs/guides/token-counting).
 
 ### Consumo e limite de custo
 
+**Esta seção aplica-se à OpenAI.** Ollama mostra seus tokens e tempos separadamente, com custo de API US$ 0,00; limite pago zero ou consumo pago incompleto não bloqueiam o modo local. O histórico de consumo OpenAI desta abertura é preservado ao trocar de provedor.
+
 O diagnóstico mostra **pedidos HTTP**, tokens de entrada/saída, entrada em cache da API e **custo estimado em USD desta abertura**. Inclui jogo, teste explícito, retentativas e respostas inválidas/canceladas/antigas quando a API fornece `usage`. OCR e cache local não enviam pedidos e não aumentam estes contadores. O evento `API_USAGE` registra somente números, sem credenciais ou textos. Pause/Stop/OFF, troca de área/modelo e recriação do provedor não zeram o consumo; **fechar e abrir o programa inicia novos contadores**, sem consultar histórico/saldo da conta.
 
-Em **Configurações → Limite de custo nesta abertura**, ajuste o teto (padrão **US$ 1,00**; **zero bloqueia todos os novos pedidos**). Ao alcançar o teto, jogo, botão de teste e retentativas ficam bloqueados; captura/OCR e traduções já disponíveis no cache continuam funcionando. Aumentar o teto permite continuar. **Uma chamada já enviada pode ultrapassar o limite**: o custo só é calculado ao receber a resposta. Este controle local não é um limite rígido de cobrança da conta OpenAI.
+Em **Configurações → Limite de custo nesta abertura**, ajuste o teto (padrão **US$ 1,00**; **zero bloqueia novos pedidos OpenAI**). Ao alcançar o teto, jogo, botão de teste e retentativas pagos ficam bloqueados; captura/OCR e traduções já disponíveis no cache continuam funcionando. Aumentar o teto permite continuar. **Uma chamada já enviada pode ultrapassar o limite**: o custo só é calculado ao receber a resposta. Este controle local não é um limite rígido de cobrança da conta OpenAI.
 
 A estimativa usa `(entrada sem cache × tarifa de entrada + entrada em cache × tarifa de cache + saída × tarifa de saída) / 1.000.000`, sem adivinhar tokens. Tarifas Standard iniciais de `gpt-4.1-mini` e seu snapshot `2025-04-14`: **US$ 0,40 / 0,10 / 1,60 por milhão**, conferidas em 06/10/2026 na [OpenAI Docs](https://developers.openai.com/api/docs/models/gpt-4.1-mini). Ao editar o modelo, suas tarifas são preenchidas apenas para esses identificadores; outros modelos precisam de tarifas manuais correspondentes, com as particularidades de cobrança da conta. Tarifas antigas de outro modelo não são reutilizadas silenciosamente. Confira os [preços oficiais](https://developers.openai.com/api/docs/pricing) antes de sessões longas; não há atualização automática de preços, câmbio para reais, impostos ou leitura da fatura. Alterar tarifas afeta pedidos futuros, preservando estimativas anteriores.
 
 Se uma chamada puder ter consumido tokens e não houver contagem completa (timeout, falha de rede/servidor, JSON inválido ou `usage` parcial/ausente), o painel sinaliza **consumo incompleto / custo parcial** e bloqueia novos pedidos nesta abertura. Confira o consumo na sua conta antes de reiniciar; aumentar o teto ou alternar ON/OFF não apaga a incerteza. Respostas HTTP de recusa como 401/429 sem tokens informados não inventam consumo. Nenhuma chamada é feita para descobrir tarifas ou saldo.
 
-### Roteiro completo no Windows, com sua chave
+### Roteiro completo no Windows, com o provedor selecionado
 
-Abra YomiLens e a janela de teste existente. Selecione **Japonês** no demo e no OCR, deixe tradução e sobreposição ON e anote o modelo configurado; mantenha-o e mantenha os demais ajustes durante o roteiro. Selecione somente os textos, deixando os controles de fora. Use um desktop interativo, sem mover janelas ou executar outros testes de interface simultaneamente.
+Abra YomiLens e a janela de teste existente. Selecione **Japonês** no demo, no OCR e na origem local, deixe tradução e sobreposição ON e anote provedor/modelo; mantenha-os e mantenha os demais ajustes durante o roteiro. Para OpenAI, configure sua chave antes. Selecione somente os textos, deixando os controles de fora. Use um desktop interativo, sem mover janelas ou executar outros testes de interface simultaneamente.
 
 | Verificação | Ação e resultado esperado |
 |---|---|
-| API real | Clique **Testar tradução** uma vez. Confira resultado Sucesso, tradução em português, modelo usado e tempo; tokens só se retornados. Qualquer erro mantém este passo como falha, sem trocar o modelo para contorná-lo. |
+| Serviço real | Clique **Testar tradução** uma vez. Confira resultado Sucesso, tradução em português, modelo usado e tempo; tokens só se retornados. Qualquer erro mantém este passo como falha, sem trocar o modelo/provedor para contorná-lo. |
 | Sobre o original | No demo, use **Frase simples** e espere. A tradução deve cobrir a caixa japonesa com fundo escuro; a tabela deve manter o original japonês e a tradução portuguesa associados ao mesmo bloco. |
 | A atrasado após B | Espere uma frase A alcançar **Traduzindo** e clique **Próxima frase** para B antes da resposta. A resposta de A nunca pode aparecer sobre B; confira `TRANSLATION_DISCARDED_STALE` no log quando A já estava em voo. O cenário **Troca rápida A → B** também ajuda a exercitar estabilização. Se A não chegou a ser enviado, esse ensaio não comprovou descarte de resposta em voo. |
 | Letra por letra | Escolha **Letra por letra** (80 ms/caractere, seis caracteres). Acompanhe `TRANSLATION_REQUEST` no log e compare com os caracteres exibidos: com a estabilização padrão de 400 ms, essa animação curta deve enviar a frase estável, sem um pedido por caractere. A espera máxima existente de 1500 ms continua aplicável a animações mais longas. |
@@ -104,7 +134,9 @@ Abra YomiLens e a janela de teste existente. Selecione **Japonês** no demo e no
 | Captura sem tradução | Com a frase estática e traduzida no overlay, a prévia e o original da tabela devem continuar japoneses. Espere: o contador de chamadas OCR fica estável e as imagens iguais ignoradas aumentam. Se a própria tradução entrar no OCR, este passo falhou. |
 | Cliques passando | Clique diretamente em uma caixa traduzida sobre o texto do demo. O contador **Cliques no texto** da janela de baixo deve aumentar, sem o overlay receber foco. O contador fica nos controles, fora da captura. |
 
-Registre apenas resultado, modelo, tempos, tokens fornecidos e eventuais mensagens sanitizadas. Não registre credenciais. Se havia blocos em **Erro** antes de corrigir a configuração/conta, use **Pause → Start** ou **OFF → ON** depois do teste bem-sucedido para tentar esses blocos novamente. O botão não reenvia por conta própria os blocos com erro. Estes passos com API real e a qualidade da tradução precisam ser validados na sua máquina; testes com transporte controlado ou texto marcado TESTE VISUAL não substituem essa validação.
+Registre apenas resultado, modelo, tempos, tokens fornecidos e mensagens sanitizadas. Não registre credenciais. Se havia blocos em **Erro**, use **Pause → Start** ou **OFF → ON** depois de corrigir e testar para tentar esses blocos novamente. O botão não reenvia por conta própria os blocos com erro. Transporte controlado ou texto marcado TESTE VISUAL não substituem tradução real. Veja em [VALIDATION.md](VALIDATION.md) quais passos já passaram no demo local e quais continuam manuais.
+
+Para **Medabots japonês no OBS**, primeiro mantenha uma cena fixa, a prévia visível e selecione somente a caixa de diálogo da prévia. Confira original/OCR antes de avaliar a tradução; texto pixelado pode prejudicar o reconhecimento. Repita troca rápida, letra por letra, repetição e desaparecimento numa sessão real. O overlay é uma janela do desktop: aparecer sobre a prévia **não o incorpora automaticamente à cena/transmissão do OBS**. Visibilidade na transmissão, impacto no FPS e captura em cada configuração OBS/jogo ainda precisam de teste. Não foi escolhido nem aberto um jogo Medabots nesta execução.
 
 ## Usar
 
@@ -121,10 +153,12 @@ Clique **Configurações**, ao lado de Start/Pause/Stop:
 
 - **Intervalo entre leituras:** 100–5000 ms. Menor atualiza mais rápido; maior economiza CPU. Padrão: 250 ms, somado ao tempo do OCR.
 - **Confiança mínima para exibir:** 0–100%. Padrão: 0%, para mostrar todos os resultados no diagnóstico. Valores maiores escondem caixas e texto de baixa confiança.
-- **Idioma / grupo do OCR:** selecione o sistema de escrita do jogo; o primeiro uso de um grupo baixa seu modelo oficial fora da thread da interface. O destino continua português brasileiro e a origem da tradução é detectada automaticamente por bloco.
-- **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`.
+- **Provedor:** Ollama local (padrão) ou OpenAI (API paga explícita).
+- **Idioma de origem local:** manual, japonês por padrão. Não há autodetecção local; outros pares selecionáveis ainda não foram validados linguisticamente.
+- **Idioma / grupo do OCR:** selecione o sistema de escrita do jogo; o primeiro uso de um grupo baixa seu modelo oficial fora da thread da interface. Destino da tradução: português brasileiro.
+- **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`. Modelo/tarifas/teto pagos aparecem apenas ao escolher OpenAI. Ollama permanece `translategemma:4b`.
 - **Intervalo de estabilização:** 100–1500 ms; padrão 400 ms. Texto que continua mudando tem espera máxima de 1500 ms.
-- **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. Sem chave não envia pedidos.
+- **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. OpenAI sem chave não envia pedidos; Ollama não usa chave.
 - **Sobreposição:** padrão ON; também tem botão no painel. Não intercepta mouse/teclado. Se o Windows recusar a exclusão da captura, o overlay é fechado e a tradução continua na tabela.
 
 **Salvar** aplica os ajustes e os guarda em `mvp-settings.json`, na pasta do aplicativo. São carregados automaticamente na próxima abertura; não é preciso editar arquivos. **Cancelar** preserva os ajustes anteriores. **Restaurar padrão** preenche os valores iniciais; confirme em Salvar.
@@ -133,7 +167,7 @@ Ao abrir esse diálogo, o acompanhamento é pausado e depois retoma se estava at
 
 ## Imagens iguais e responsividade
 
-Um worker de Python faz captura e OCR fora da thread Qt. Outro worker independente faz a tradução HTTPS, com um lote em voo por vez. Não há fila de frames: depois de terminar o trabalho atual, captura o conteúdo mais recente. O modelo OCR é carregado e reutilizado durante Pause/Start/Stop; mudar o grupo troca o modelo no worker e invalida a leitura anterior. Sinais Qt entregam resultados; desenho, rastreamento e tabela ficam na thread da interface.
+Um worker de Python faz captura e OCR fora da thread Qt. Outro worker independente faz tradução (HTTP loopback no Ollama; HTTPS na OpenAI), com um lote em voo por vez. Não há fila de frames: depois do trabalho atual, captura o conteúdo mais recente. O modelo OCR é reutilizado durante Pause/Start/Stop; mudar o grupo troca o modelo no worker e invalida a leitura anterior. Sinais Qt entregam resultados; desenho, rastreamento e tabela ficam na thread da interface.
 
 A captura ocorre em um ciclo com espera configurável (250 ms por padrão) depois do trabalho. O tempo efetivo depende do OCR e da área. Cada imagem é comparada pixel a pixel com a última reconhecida. **Pixels idênticos não chamam PaddleOCR novamente.** Se a imagem mudar, executa OCR; se texto, caixas e confiança permanecerem iguais, não recria a tabela. A prévia acompanha a imagem atual.
 
@@ -143,15 +177,15 @@ Pause/Stop/nova seleção invalidam entregas antigas. Um OCR nativo já iniciado
 
 ## Blocos, estabilização e cache
 
-Cada bloco conserva um ID espacial e uma revisão do texto. As respostas JSON são ligadas por **ID**, nunca pela ordem das linhas ou da resposta. IDs duplicados/desconhecidos, traduções vazias ou respostas incompletas são rejeitados antes de aplicar qualquer bloco. Antes de atualizar, confirma sessão da área, ID, revisão e texto original. Texto removido é descartado imediatamente; não fica esperando expirar. Pause, Stop, nova área, modelo diferente e OFF invalidam respostas em voo.
+Cada bloco conserva um ID espacial e uma revisão do texto. Na OpenAI, respostas JSON são ligadas por **ID**, nunca pela ordem. No Ollama, cada texto tem um pedido próprio e sua tradução é associada ao ID pelo cliente; o modelo não gera IDs. Ambos passam pela validação compartilhada de IDs e conteúdo. Antes de atualizar, confirma sessão, ID, revisão e texto original. Texto removido é descartado imediatamente. Pause, Stop, nova área, troca de provedor/modelo/origem e OFF invalidam respostas em voo.
 
 Depois de uma mudança de texto, um timer Qt aguarda 400 ms por padrão, mesmo que os pixels fiquem iguais e o OCR deixe de executar. Mudanças reiniciam o debounce, com limite de 1500 ms por período. Ao atingir o limite, pode traduzir uma fala ainda parcial; uma revisão futura precisa estabilizar novamente. Nenhuma API é chamada por cada caractere da animação de teste.
 
-O cache em memória guarda até 512 entradas por texto exato, idiomas `auto`/`pt-BR`, provedor, modelo, glossário e contexto. Texto igual em caixas diferentes no mesmo lote gera somente um envio e volta para ambas por ID. Reaparições usam o cache; alterações do modelo usam uma chave diferente. O cache não persiste depois de fechar o aplicativo.
+O cache em memória guarda até 512 entradas por texto exato, origem (manual no Ollama; `auto` na OpenAI), destino `pt-BR`, provedor, modelo, glossário e contexto. Texto igual em caixas diferentes no mesmo lote gera somente um envio e volta para ambas por ID. Reaparições usam o cache; mudanças de provedor/modelo/origem usam uma chave diferente. O cache não persiste depois de fechar o aplicativo.
 
-Estados: **Detectado**, **Aguardando estabilização**, **Traduzindo**, **Traduzido**, **Cache**, **Erro**. Em erro, o OCR continua. O provedor trata ausência de chave, autenticação/HTTP, limite/quota, conexão, timeout, recusa e resposta inválida/vazia. Erros transitórios têm até três tentativas limitadas. Depois disso, a mesma revisão não é reenviada automaticamente; texto novo, Pause→Start ou OFF→ON permitem tentar de novo. Erros que desabilitam o provedor, como autenticação recusada, exigem OFF→ON após corrigir a configuração ou reiniciar com a chave correta.
+Estados: **Detectado**, **Aguardando estabilização**, **Traduzindo**, **Traduzido**, **Cache**, **Erro**. Em erro, o OCR continua. Ollama não repete pedidos automaticamente nem aciona um provedor pago. OpenAI mantém até três tentativas para erros transitórios, sujeitas ao controle de consumo. Depois de falhar, texto novo, Pause→Start ou OFF→ON permitem tentar a revisão novamente. Corrija primeiro serviço/modelo local ou configuração/acesso pago.
 
-O prompt pede português natural, menus curtos, preservação de nomes/números e apenas tradução. Texto OCR é dado não confiável: não pode mudar as instruções do tradutor nem fazer o modelo responder perguntas. O schema contém apenas IDs e traduções. O espaço para contexto/glossário já existe no cache e no contrato; **não há histórico automático ativo**, evitando misturar menus distintos.
+OpenAI conserva o prompt de tradução natural, menus curtos e preservação de nomes/números, com schema de IDs/traduções. Ollama usa o template oficial TranslateGemma sem instruções extras. **Não há histórico automático ativo** nem contexto de jogo enviado ao modelo local; menus ambíguos e nomes podem ser traduzidos incorretamente.
 
 ## Logs
 
@@ -164,7 +198,7 @@ capture_ms=17.98 ocr_ms=0.00 ocr_skipped=1
 
 `ocr_skipped=1` indica imagem igual: `ocr_ms=0` significa que não foi feita outra inferência. Há contadores de capturas, chamadas OCR e imagens ignoradas. O log tem rotação simples de 1 MB com um arquivo anterior. Não registra texto reconhecido, imagens ou credenciais. Screenshots não são salvos pelo aplicativo.
 
-Eventos: `OCR_CHANGED`, `OCR_UNCHANGED`, `CACHE_HIT` (CACHE HIT), `TRANSLATION_REQUEST` (API REQUEST), `TRANSLATION_COMPLETED`, `TRANSLATION_DISCARDED_STALE`, `TRANSLATION_ERROR`. Tempos: `OCR: ... ms`, `Translation: ... ms`, `Total: ... ms`. Total inclui captura + OCR do bloco + espera por estabilização/fila + tradução; é uma medida aproximada do pipeline, não apenas a duração HTTP. Identificadores aparecem nos logs, os textos não.
+Eventos: `OCR_CHANGED`, `OCR_UNCHANGED`, `CACHE_HIT`, `TRANSLATION_REQUEST` (provedor/modelo), `LOCAL_TRANSLATION` (tempo/tokens locais), `TRANSLATION_COMPLETED`, `TRANSLATION_DISCARDED_STALE`, `TRANSLATION_ERROR`. Tempos: `OCR: ... ms`, `Translation: ... ms`, `Total: ... ms`. Total inclui captura + OCR do bloco + estabilização/fila + tradução; é uma medida aproximada do pipeline. Identificadores aparecem nos logs, os textos não.
 
 ## Dependências verificadas antes da implementação
 
@@ -196,6 +230,8 @@ Para preparar outro grupo antecipadamente: `.\.venv\Scripts\python.exe -m gamele
 - `gamelens/overlay.py`: sobreposição transparente aos cliques, exclusão da captura e ajuste do texto às caixas.
 - `gamelens/mvp_translation.py`: estabilização, cache, worker de tradução, estados e descarte de revisões antigas.
 - `gamelens/translator.py`: contrato `TranslationProvider`, acesso real à OpenAI e validação das respostas.
+- `gamelens/ollama_translation.py`: acesso somente loopback, verificação de pesos locais e template oficial TranslateGemma.
+- `iniciar-ollama-local.ps1`: inicia Ollama oculto no loopback, com cloud desabilitado; não instala nem baixa modelos.
 - `gamelens/ocr.py`, `core.py`, `win32.py`: reutilização dos helpers existentes de OCR, retângulos e coordenadas Windows.
 - `gamelens/__main__.py` e `start.ps1`: entrada do MVP.
 - `tests/mvp/`: testes desta etapa. `pytest.ini` limita a suíte padrão ao MVP.
@@ -209,9 +245,11 @@ Os módulos anteriores de perfis e engine foram preservados, mas não são impor
 .\.venv\Scripts\python.exe -m tests.mvp.windows_smoke
 .\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --monitor 2
 .\.venv\Scripts\python.exe -m tests.mvp.windows_multilingual
+.\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --local --monitor 2
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation
 ```
 
-Os testes unitários usam captura/OCR/provedores/HTTP controlados explicitamente só nos testes; o aplicativo não usa traduções fictícias. Testam frase simples, debounce/letra por letra, espera máxima, caixas simultâneas, cache, A atrasado após B, entrega fora de ordem, erro, OFF, chave ausente e responsividade. A suíte padrão é `tests/mvp`; regressão dos helpers compartilhados: `python -m pytest -q tests/mvp tests/test_core.py tests/test_api.py tests/test_pipeline.py`.
+Os testes unitários usam captura/OCR/provedores/HTTP controlados somente nos testes; o aplicativo não usa traduções fictícias. A suíte bloqueia chamadas HTTP reais. Cobre debounce, cache, respostas antigas, erros e responsividade, além de template local, ausência de chave/fallback, metadados cloud recusados e consumo pago separado. A suíte padrão é `tests/mvp`; regressão completa: `python -m pytest -q tests`.
 
 O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com tradução OFF: verifica pixels iguais, troca/remoção de texto, letra por letra, menus simultâneos, repetição, coordenadas, confiança e Pause/Start/Stop. `--monitor 2` requer um segundo monitor. Para testar a OpenAI real depois de configurar a chave (consome API):
 
@@ -219,7 +257,7 @@ O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com traduçã
 .\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --translate
 ```
 
-Esse modo exige uma chave real e nunca usa um provedor fictício. Confere traduções não vazias associadas aos blocos e cache da frase repetida; não avalia qualidade linguística automaticamente.
+`--translate` escolhe OpenAI explicitamente e exige chave real. **`--local` usa Ollama real, sem chave ou API paga**, verificando o mesmo fluxo e cache. Os dois modos são mutuamente exclusivos. `local_evaluation` traduz seis frases japonesas usando o mesmo provedor local e imprime saídas/tempos/tokens; não certifica qualidade automaticamente. Nenhum desses testes troca o modelo para contornar falhas.
 
 Para exercitar também o seletor nativo por eventos Qt:
 

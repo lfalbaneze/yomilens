@@ -1,0 +1,37 @@
+"""Avaliação opt-in do TranslateGemma real; sem OpenAI e sem resposta fictícia."""
+import argparse
+import json
+from pathlib import Path
+import threading
+import time
+from gamelens.core import Job
+from gamelens.mvp import MVPOptions
+from gamelens.ollama_translation import OllamaProvider
+
+
+PHRASES = ('こんにちは、旅人。村へようこそ。', 'この剣は百ゴールドです。',
+           'セーブ', 'ロード', 'ゲームを終了しますか？', '私はメダロットが大好きです。')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--output', help='Salvar explicitamente frases de teste, traduções e tempos em JSON UTF-8.')
+    args = parser.parse_args()
+    provider = OllamaProvider()
+    results = []
+    for index, original in enumerate(PHRASES):
+        job = Job('evaluation', str(index), 1, original, (), 'selected')
+        started = time.perf_counter()
+        result = provider.translate((job,), MVPOptions(), threading.Event(), lambda: True)
+        row = dict(original=original, translation=result[job.block],
+                   elapsed_ms=round((time.perf_counter()-started)*1000, 2), usage=result.usage)
+        results.append(row)
+        # ASCII no terminal evita corrupção de japonês por code pages do PowerShell.
+        print(json.dumps(row, ensure_ascii=True), flush=True)
+    if args.output:
+        Path(args.output).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
+    print('Ollama real: respostas recebidas. Qualidade linguistica precisa de revisao humana.')
+
+
+if __name__ == '__main__':
+    main()

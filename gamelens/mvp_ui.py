@@ -8,11 +8,12 @@ from pathlib import Path
 import sys
 from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QImage, QPen, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QDoubleSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox, QGroupBox)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QDoubleSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox, QGroupBox, QScrollArea)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, between
 from .mvp_translation import TranslationSession, TEST_PHRASE
 from .usage import MODEL_PRICES, prices
+from .ollama_translation import OllamaProvider, OLLAMA_MODEL, SOURCE_LANGUAGES
 from .ocr import OCR_LANGUAGES
 from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
@@ -139,7 +140,25 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('Configurações do YomiLens')
         self.setMinimumWidth(440)
-        form = QFormLayout(self)
+        layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        form = QFormLayout(body)
+        scroll.setWidget(body)
+        layout.addWidget(scroll)
+        self.resize(550, 620)
+        self.backend = QComboBox()
+        self.backend.addItem('Ollama local — sem API paga', 'ollama')
+        self.backend.addItem('OpenAI — API paga, seleção explícita', 'openai')
+        self.backend.setCurrentIndex(self.backend.findData(options.provider))
+        form.addRow('Provedor de tradução', self.backend)
+        form.addRow('Modelo local', QLabel(OLLAMA_MODEL+' • 127.0.0.1:11434'))
+        self.source = QComboBox()
+        for code, (label, _) in SOURCE_LANGUAGES.items():
+            self.source.addItem(label, code)
+        self.source.setCurrentIndex(self.source.findData(options.source_language))
+        form.addRow('Origem da tradução local', self.source)
         self.interval = QSpinBox()
         self.interval.setRange(100, 5000)
         self.interval.setSingleStep(50)
@@ -158,18 +177,21 @@ class SettingsDialog(QDialog):
             self.language.addItem(label, code)
         self.language.setCurrentIndex(self.language.findData(options.ocr_language))
         form.addRow('Idioma / grupo do OCR', self.language)
-        form.addRow(QLabel('A tradução detecta o idioma automaticamente.\nEscolha o grupo de escrita do jogo para o OCR local.\nUm novo grupo baixa seu modelo na primeira utilização.'))
+        form.addRow(QLabel('Ollama usa a origem selecionada, sem detecção automática.\nEscolha também o grupo de escrita correto para o OCR.\nUm novo grupo OCR baixa seu modelo na primeira utilização.'))
         form.addRow('Idioma destino', QLabel('Português brasileiro (pt-BR)'))
+        self.paid_group = QGroupBox('OpenAI opcional — API paga')
+        paid = QFormLayout(self.paid_group)
+        form.addRow(self.paid_group)
         self.model = QLineEdit(options.model)
         self.model.setMaxLength(200)
-        form.addRow('Modelo OpenAI', self.model)
+        paid.addRow('Modelo OpenAI', self.model)
         self.budget = QDoubleSpinBox()
         self.budget.setRange(0, 10000)
         self.budget.setDecimals(4)
         self.budget.setSingleStep(.10)
         self.budget.setPrefix('US$ ')
         self.budget.setValue(options.budget_usd)
-        form.addRow('Limite de custo nesta abertura', self.budget)
+        paid.addRow('Limite de custo nesta abertura', self.budget)
         self.rates = []
         for label, value in zip(('Entrada / 1M tokens (USD)', 'Entrada em cache / 1M (USD)', 'Saída / 1M tokens (USD)'),
                                 (options.input_price, options.cached_input_price, options.output_price)):
@@ -178,25 +200,28 @@ class SettingsDialog(QDialog):
             rate.setDecimals(6)
             rate.setValue(value if options.price_model == options.model else 0)
             self.rates.append(rate)
-            form.addRow(label, rate)
+            paid.addRow(label, rate)
         self.model.textChanged.connect(self.model_prices)
         note = QLabel('Tarifas Standard de gpt-4.1-mini: OpenAI Docs, 06/10/2026.\nAo trocar de modelo, confira e preencha as tarifas correspondentes.\nLimite zero bloqueia a API. Uma chamada em voo pode ultrapassá-lo.\nContadores zeram ao fechar; Pause/Stop/ON/OFF não zeram.')
         note.setWordWrap(True)
-        form.addRow(note)
+        paid.addRow(note)
+        paid.addRow(QLabel('Chave: variável OPENAI_API_KEY.\nSomente este provedor exige chave e pode gerar cobrança.'))
+        self.backend.currentIndexChanged.connect(self.provider_changed)
+        self.provider_changed()
         self.stable = QSpinBox()
         self.stable.setRange(100, 1500)
         self.stable.setSingleStep(50)
         self.stable.setSuffix(' ms')
         self.stable.setValue(options.stable_ms)
         form.addRow('Intervalo de estabilização', self.stable)
-        form.addRow(QLabel('Estabilização limitada a 1500 ms. A espera pela API é separada.'))
+        form.addRow(QLabel('Estabilização limitada a 1500 ms. A espera pelo provedor é separada.'))
         self.enabled = QCheckBox('Tradução ON')
         self.enabled.setChecked(options.translation_enabled)
         form.addRow('Tradução', self.enabled)
         self.overlay = QCheckBox('Mostrar por cima do texto original')
         self.overlay.setChecked(options.overlay_enabled)
         form.addRow('Sobreposição', self.overlay)
-        form.addRow(QLabel('Chave: variável OPENAI_API_KEY. Consulte o README.\nA API recebe somente texto e pode gerar cobrança.'))
+        form.addRow(QLabel('Ollama: instale e baixe o modelo conforme o README.\nSem fallback: falhas locais nunca acionam OpenAI.'))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.RestoreDefaults)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText('Salvar')
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Cancelar')
@@ -204,7 +229,12 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self.restore_defaults)
-        form.addRow(buttons)
+        layout.addWidget(buttons)
+
+    def provider_changed(self):
+        paid = self.backend.currentData() == 'openai'
+        self.paid_group.setVisible(paid)
+        self.source.setEnabled(not paid)
 
     def restore_defaults(self):
         defaults = MVPOptions()
@@ -217,6 +247,8 @@ class SettingsDialog(QDialog):
         self.overlay.setChecked(defaults.overlay_enabled)
         self.budget.setValue(defaults.budget_usd)
         self.model_prices(defaults.model)
+        self.backend.setCurrentIndex(self.backend.findData(defaults.provider))
+        self.source.setCurrentIndex(self.source.findData(defaults.source_language))
 
     def model_prices(self, model):
         for widget, value in zip(self.rates, MODEL_PRICES.get(model.strip(), (0, 0, 0))):
@@ -226,7 +258,8 @@ class SettingsDialog(QDialog):
         return MVPOptions(self.interval.value(), self.confidence.value(), self.enabled.isChecked(),
                           self.model.text().strip(), self.stable.value(),
                           self.language.currentData(), self.overlay.isChecked(), self.budget.value(),
-                          self.model.text().strip(), *(widget.value() for widget in self.rates)).validate()
+                          self.model.text().strip(), *(widget.value() for widget in self.rates),
+                          self.backend.currentData(), self.source.currentData()).validate()
 
 
 class MVPWindow(QMainWindow):
@@ -288,9 +321,9 @@ class MVPWindow(QMainWindow):
         self.test_translation_button = QPushButton('Testar tradução')
         self.test_translation_button.clicked.connect(self.translation.test_translation)
         test_row.addWidget(self.test_translation_button)
-        warning = QLabel('Usa o modelo configurado e chama a API: pode gerar cobrança. Só inicia ao clicar.\nNovos pedidos e retentativas respeitam o limite de custo; o OCR continua funcionando.')
-        warning.setWordWrap(True)
-        test_row.addWidget(warning, 1)
+        self.test_warning_label = QLabel()
+        self.test_warning_label.setWordWrap(True)
+        test_row.addWidget(self.test_warning_label, 1)
         diagnostic_layout.addLayout(test_row)
         self.test_result_label = QLabel()
         self.test_result_label.setWordWrap(True)
@@ -353,7 +386,7 @@ class MVPWindow(QMainWindow):
         self.stop_button.setEnabled(self.session.state != 'stopped' or self.table.rowCount() > 0)
 
     def update_options_label(self):
-        self.options_label.setText(f'OCR: {OCR_LANGUAGES[self.options.ocr_language][0]} • Intervalo: {self.options.interval_ms} ms • Confiança: {self.options.confidence_percent}% • Estabilização: {self.options.stable_ms} ms • Modelo: {self.options.model}')
+        self.options_label.setText(f'OCR: {OCR_LANGUAGES[self.options.ocr_language][0]} • Intervalo: {self.options.interval_ms} ms • Confiança: {self.options.confidence_percent}% • Estabilização: {self.options.stable_ms} ms • Provedor: {self.options.provider} • Modelo: {self.options.translation_model}')
         self.options_label.setWordWrap(True)
         self.translation_button.setChecked(self.options.translation_enabled)
         self.translation_button.setText('Tradução: ON' if self.options.translation_enabled else 'Tradução: OFF')
@@ -500,20 +533,32 @@ class MVPWindow(QMainWindow):
         self.table.resizeRowsToContents()
 
     def render_diagnostics(self):
-        key = 'Chave OpenAI detectada' if self.translation.key_detected else 'Chave OpenAI não detectada'
         self.diagnostic_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.diagnostic_label.setText(f'{key} (somente presença da variável; não confirma autenticação).\nModelo configurado: {self.options.model}\nÚltima tentativa: {self.translation.last_attempt}')
+        local = self.options.provider == 'ollama'
+        if local:
+            availability = getattr(self.translation.provider, 'availability', 'Provedor de teste.')
+            diagnostic = f'Ollama local • Modelo: {self.options.translation_model} • Origem: {SOURCE_LANGUAGES[self.options.source][0]} → pt-BR\n{availability}\nChave OpenAI não é necessária. Sem detecção automática e sem fallback pago.'
+            self.test_warning_label.setText('Testa uma frase japonesa → pt-BR no Ollama local. Usa CPU/GPU, sem cobrança de API.\n4B experimental: pode errar menus, nomes e gramática. Só inicia ao clicar; não baixa modelos.')
+        else:
+            key = 'Chave OpenAI detectada' if self.translation.key_detected else 'Chave OpenAI não detectada'
+            diagnostic = f'{key} (somente presença da variável; não confirma autenticação).\nOpenAI selecionada explicitamente • Modelo: {self.options.model} • Origem automática → pt-BR'
+            self.test_warning_label.setText('OpenAI selecionada: este teste japonês chama a API e pode gerar cobrança. Só inicia ao clicar.\nNovos pedidos e retentativas respeitam o limite de custo; o OCR continua funcionando.')
+        self.diagnostic_label.setText(f'{diagnostic}\nÚltima tentativa: {self.translation.last_attempt}')
         busy = self.translation.active_batch is not None
-        blocked = self.translation.budget.reason(self.options)
+        blocked = self.translation.request_blocked
         self.test_translation_button.setEnabled(not busy and not blocked)
-        self.test_translation_button.setToolTip('Aguarde a tentativa atual terminar.' if busy else blocked or 'Traduz uma frase japonesa pela mesma API e worker do jogo.')
+        self.test_translation_button.setToolTip('Aguarde a tentativa atual terminar.' if busy else blocked or 'Traduz uma frase japonesa pelo mesmo provedor e worker do jogo.')
         result = self.translation.test_result
         elapsed = '—' if result['elapsed'] is None else f"{result['elapsed']:.2f} ms (inclui retentativas, se houver)"
         names = {'input_tokens': 'entrada', 'output_tokens': 'saída', 'total_tokens': 'total', 'cached_tokens': 'entrada em cache'}
-        tokens = ', '.join(f'{names[k]}: {v}' for k, v in result['usage'].items()) or 'não informados pela API'
+        tokens = ', '.join(f'{names[k]}: {v}' for k, v in result['usage'].items()) or 'não informados pelo serviço'
         self.test_result_label.setText(f"Original: {TEST_PHRASE}\nTradução: {result['translation'] or '—'}\nResultado: {result['state']} • Modelo usado: {result['model'] or '—'}\nTempo da tentativa: {elapsed} • Tokens: {tokens}")
         usage = self.translation.budget.snapshot()
         cost = f"US$ {usage['cost']:.6f}" + (' (parcial)' if usage['unknown'] else '')
+        if local:
+            provider = self.translation.provider
+            self.usage_label.setText(f"Local • Pedidos de tradução neste provedor: {getattr(provider, 'requests', 0)} • Tokens informados pelo Ollama: entrada {getattr(provider, 'input_tokens', 0)}, saída {getattr(provider, 'output_tokens', 0)}\nCusto de API: US$ 0. Usa recursos do computador; o limite financeiro só se aplica à OpenAI.\nOpenAI nesta abertura: custo estimado {cost} • Pedidos: {usage['requests']} • Consumo incompleto: {usage['unknown']}")
+            return
         rate_text = 'Tarifa ausente para o modelo atual.' if prices(self.options) is None else f'Tarifas USD/1M: entrada {self.options.input_price:g}, cache {self.options.cached_input_price:g}, saída {self.options.output_price:g}.'
         self.usage_label.setText(f"Consumo nesta abertura • Pedidos API: {usage['requests']}\nTokens informados: entrada {usage['input']} (cache API {usage['cached']}) + saída {usage['output']} = {usage['input']+usage['output']}\nCusto estimado: {cost} / limite US$ {usage['limit']:.4f} • Pedidos com consumo incompleto: {usage['unknown']}\n{rate_text}\n{blocked or 'Limite local: não é o saldo/fatura da conta. Uma chamada em voo pode ultrapassá-lo.'}")
 
