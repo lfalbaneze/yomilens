@@ -8,6 +8,18 @@ A fonte local do overlay estava limitada a 24 pixels mesmo quando a caixa do di�
 
 Configuração salva: japonês/Ollama e confiança mínima **0%**. Os últimos oito pedidos locais tinham **9–15 blocos**, compatível com seleção ampla ou OCR fragmentado/ruidoso; não foi comprovada uma causa única. O jogo foi fechado e não havia mais a linha original/tradução da tabela para reproduzir a falha da foto. Não se declara OCR, tradução nem posicionamento desse caso corrigidos. O README orienta selecionar apenas a caixa de diálogo, experimentar 60% no filtro existente e comparar o original reconhecido. Configurações, modelo e provedor do usuário não foram alterados.
 
+### Segunda foto: erro de sentido confirmado no modelo 4B
+
+A segunda foto mostrou “É um nome próprio.” sobre parte do diálogo; a primeira linha japonesa continuava exposta. Sem o texto efetivamente reconhecido, não foi reproduzida essa resposta exata nem confirmada a causa de cada caixa. Porém, um ensaio real separado, com trechos transcritos manualmente e **sem passar pelo OCR**, confirmou falhas de tradução do próprio modelo atual:
+
+| Entrada explícita no provedor local | Saída real 4B | Tempo |
+|---|---|---|
+| `なきそうだし・・・` (primeira foto, transcrição manual) | Parece que não haverá... | 325,43 ms |
+| `とくに わるいところは` (primeira linha visível da segunda foto, incompleta) | Especificamente, o que é que me incomoda? | 202,43 ms |
+| `とくに わるいところは` + quebra de linha + `ないんだけどね。` (**exemplo sintético**, não é transcrição completa do jogo) | Não há, na verdade, nada de errado. | 184,31 ms |
+
+O primeiro resultado perde o sentido de “parece que vai chorar”; ele demonstra que aumentar fonte ou filtrar confiança não garante resolver qualidade. O exemplo sintético sugere benefício de uma fala completa, mas não certifica o agrupamento nem a tradução do jogo. Prompt, modelo, temperatura e idioma não foram alterados. Nenhuma API OpenAI foi usada. A avaliação ficou reproduzível com `python -m tests.mvp.local_evaluation --photo-cases`; as seis frases originais continuam como ensaio padrão. Um modelo maior ainda precisa de avaliação explícita antes de qualquer substituição.
+
 ## Sexta etapa: Ollama local, TranslateGemma 4B e avaliação real
 
 **Início com dois cliques:** os atalhos principal e demo foram atualizados na pasta e na área de trabalho. O principal executa `start.ps1 -Atalho` em PowerShell oculto, inicia/reutiliza Ollama somente quando o provedor selecionado é local e abre a interface com `pythonw`. Não baixa modelo nem faz chamada de tradução. `windows_shortcut.ps1` e `-Demo` passaram abrindo/fechando somente processos do teste; o Ollama existente permaneceu disponível. A regressão completa continuou com **122 testes aprovados**. O teste nativo usou serviço já em execução, sem ensaiar um início frio ou falha de instalação.

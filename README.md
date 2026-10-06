@@ -261,6 +261,8 @@ O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com traduçã
 
 `--translate` escolhe OpenAI explicitamente e exige chave real. **`--local` usa Ollama real, sem chave ou API paga**, verificando o mesmo fluxo e cache. Os dois modos são mutuamente exclusivos. `local_evaluation` traduz seis frases japonesas usando o mesmo provedor local e imprime saídas/tempos/tokens; não certifica qualidade automaticamente. Nenhum desses testes troca o modelo para contornar falhas.
 
+`python -m tests.mvp.local_evaluation --photo-cases` avalia os trechos visíveis nas fotos do jogo, transcritos manualmente, e um exemplo de duas linhas identificado como sintético. Não executa OCR nem reconstitui a linha escondida pelo overlay. Esses ensaios confirmaram erros de sentido do 4B mesmo com texto digitado corretamente; consulte [VALIDATION.md](VALIDATION.md).
+
 Para exercitar também o seletor nativo por eventos Qt:
 
 ```powershell
