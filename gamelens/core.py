@@ -150,10 +150,12 @@ class Tracker:
             else:
                 old = b.detection
                 # Recortes sobrepostos podem alternar a confiança: mantenha o dono espacial já escolhido.
-                d = Detection(d.text, d.rect, d.confidence, old.region, old.dialogue)
+                d = Detection(d.text, d.rect, d.confidence, d.region if snapshot else old.region, d.dialogue if snapshot else old.dialogue)
+                if snapshot and not d.dialogue:
+                    b.context = ()
                 if d.text != old.text:
                     continuing = d.text.startswith(old.text) and now - b.changed < self.maximum
-                    if old.dialogue and b.translation and not continuing:
+                    if old.dialogue and d.dialogue and b.translation and not continuing:
                         b.context = (*b.context, (old.text, b.translation))[-2:]
                     # Uma oscilação de OCR também pertence ao mesmo período de estabilização.
                     if b.translation or b.pending:
@@ -220,7 +222,9 @@ class TranslationCache:
 
     @staticmethod
     def key(job, settings):
-        return json.dumps([job.text, getattr(settings, 'source', 'ja'), getattr(settings, 'target', 'pt-BR'), settings.provider, getattr(settings, 'translation_model', settings.model), sorted(settings.glossary.items()), job.context], ensure_ascii=False)
+        # Ollama recebe só a fala atual; histórico não deve impedir reaproveitamento.
+        context = () if settings.provider in ('ollama', 'google', 'argos') else job.context
+        return json.dumps([job.text, getattr(settings, 'source', 'ja'), getattr(settings, 'target', 'pt-BR'), settings.provider, getattr(settings, 'translation_model', settings.model), sorted(settings.glossary.items()), context], ensure_ascii=False)
 
     def get(self, key):
         value = self.values.get(key)

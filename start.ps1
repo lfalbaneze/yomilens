@@ -8,7 +8,10 @@ if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
 if (-not $Demo) {
     $useLocal = $true
     if (Test-Path -LiteralPath 'mvp-settings.json') {
-        try { $useLocal = (Get-Content -LiteralPath 'mvp-settings.json' -Raw -Encoding UTF8 | ConvertFrom-Json).translation_backend -ne 'openai' }
+        try {
+            $backend = (Get-Content -LiteralPath 'mvp-settings.json' -Raw -Encoding UTF8 | ConvertFrom-Json).translation_backend
+            $useLocal = -not $backend -or $backend -eq 'ollama'
+        }
         catch { $useLocal = $true }
     }
     if ($useLocal) {

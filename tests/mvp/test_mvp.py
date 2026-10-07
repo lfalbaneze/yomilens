@@ -118,6 +118,26 @@ def test_inflight_ocr_is_invalidated_by_pause_and_region_change():
     assert not session.thread.is_alive()
 
 
+def test_default_poll_waits_one_second_and_reuses_identical_image(monkeypatch):
+    ocr = FakeOCR()
+    frames = iter([0, 0, 1])
+    class Capture:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def grab(self, region): return np.full((50, 100, 4), next(frames), dtype=np.uint8)
+    session = OCRSession(lambda: ocr, Capture)
+    session.region, session.state = Rect(0, 0, 100, 50), 'running'
+    calls = []
+    def rest(timeout):
+        assert timeout == MVPOptions().interval_ms/1000 == 1
+        calls.append(ocr.calls)
+        if len(calls) == 3:
+            session.shutdown = True
+    monkeypatch.setattr(session.condition, 'wait', rest)
+    session.run()
+    assert calls == [1, 1, 2]
+
+
 def test_invalid_area_does_not_start_a_worker():
     session = OCRSession()
     with pytest.raises(ValueError):

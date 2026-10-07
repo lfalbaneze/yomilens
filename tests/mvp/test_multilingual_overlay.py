@@ -12,9 +12,22 @@ from gamelens.core import Detection, Job, Rect, TranslationCache
 from gamelens.mvp import MVPOptions, Observation
 from gamelens.mvp_ui import MVPWindow, SettingsDialog
 from gamelens.ocr import LocalOCR, OCR_LANGUAGES
+from gamelens.overlay import fit_text, OverlayStyle
 
 
 app = QApplication.instance() or QApplication([])
+
+
+def test_translated_item_at_selection_edge_moves_inside_instead_of_disappearing():
+    bounds = Rect(0, 0, 300, 70)
+    original = Rect(260, 55, 35, 12)
+    fitted = fit_text('Poção de cura superior', original, [], bounds, OverlayStyle())
+    assert fitted is not None
+    rect, layout = fitted
+    assert rect.x >= 0 and rect.y >= 0
+    assert rect.x+rect.w <= bounds.w and rect.y+rect.h <= bounds.h
+    assert rect.intersection(original) > 0
+    assert layout.font().pixelSize() >= OverlayStyle().min_font
 
 
 def test_multilingual_settings_models_and_cache(monkeypatch, tmp_path):
@@ -86,6 +99,10 @@ def test_overlay_coordinates_flags_lifecycle_and_language_invalidation(monkeypat
         assert window.last_observation is None
         window.on_observed(generation, region, observation, {})
         assert window.table.rowCount() == 0
+        low = replace(observation, detections=[Detection('Item', rect, .4)])
+        window.last_observation = (region, low)
+        window.display_observation(region, low)
+        assert not window.overlays and 'abaixo do filtro' in window.overlay_label.text()
     finally:
         window.close()
 

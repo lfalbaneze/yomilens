@@ -23,10 +23,20 @@ def main():
     parser.add_argument('--monitor',type=int,default=1)
     parser.add_argument('--preview',help='Salvar explicitamente uma prévia da própria interface de teste.')
     parser.add_argument('--select',action='store_true',help='Testar arrasto real do seletor, movendo/restaurando o cursor brevemente.')
+    parser.add_argument('--resource-mode', choices=('normal', 'balanced', 'video'), default='normal')
+    parser.add_argument('--interval-ms', type=int, default=1000)
+    parser.add_argument('--stable-ms', type=int, default=300)
     providers = parser.add_mutually_exclusive_group()
     providers.add_argument('--translate',action='store_true',help='Usar a OpenAI real; exige OPENAI_API_KEY e consome API.')
     providers.add_argument('--local',action='store_true',help='Usar Ollama/modelo local reais, sem chave nem API paga.')
+    providers.add_argument('--google',action='store_true',help='Enviar somente as frases de teste ao Google Tradutor pela internet.')
+    providers.add_argument('--argos',action='store_true',help='Usar Argos e modelos locais reais, com rede bloqueada no processo.')
     args = parser.parse_args()
+    if args.argos:
+        def offline(event, details):
+            if event == 'socket.connect':
+                raise RuntimeError('Teste Argos: conexão de rede inesperada.')
+        sys.addaudithook(offline)
     if args.translate and not os.environ.get('OPENAI_API_KEY','').strip():
         parser.error('--translate exige OPENAI_API_KEY. Nenhuma tradução simulada será usada.')
     enable_dpi()
@@ -36,8 +46,9 @@ def main():
     temporary_settings = tempfile.TemporaryDirectory()
     settings_path = Path(temporary_settings.name)/'settings.json'
     # Smoke OCR não consome API mesmo quando há chave real no ambiente.
-    enabled = args.translate or args.local
-    MVPOptions(translation_enabled=enabled, translation_backend='openai' if args.translate else 'ollama').save(settings_path)
+    enabled = args.translate or args.local or args.google or args.argos
+    MVPOptions(translation_enabled=enabled, translation_backend='argos' if args.argos else 'openai' if args.translate else 'google' if args.google else 'ollama', resource_mode=args.resource_mode,
+               interval_ms=args.interval_ms, stable_ms=args.stable_ms).validate().save(settings_path)
     window = MVPWindow(settings_path=settings_path)
     source = JapaneseSample()
     source.setWindowFlags(source.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -46,7 +57,7 @@ def main():
     with mss.MSS() as capture:
         monitor = capture.monitors[args.monitor]
     position(source.winId(),Rect(monitor['left']+30,monitor['top']+60,1000,380))
-    state = {'phase':0,'result':None,'ticks':0,'deadline':time.monotonic()+(240 if args.local else 90)}
+    state = {'phase':0,'result':None,'ticks':0,'deadline':time.monotonic()+(240 if args.local else 120 if args.google or args.argos else 90)}
     def finish(ok,message):
         if state['result'] is not None:
             return
@@ -127,13 +138,18 @@ def main():
             state['phase'] = 6
         elif state['phase'] == 6 and 'セーブ' in text and 'ロード' in text and window.table.rowCount() >= 3 and translated:
             assert len({b.id for b in window.translation.blocks}) == window.table.rowCount()
-            assert all(not b.context for b in window.translation.blocks)
+            assert all(not b.context for b in window.translation.blocks), 'Menu herdou contexto do diálogo anterior.'
             source.index = 0
             source.scenario(0)
             state['phase'] = 7
         elif state['phase'] == 7 and 'こんにちは、旅人' in text and translated:
             if enabled:
                 assert all(b.status == 'Cache' for b in window.translation.blocks)
+                assert window.overlays and all(o.isVisible() and o.last_overflow == 0 for o in window.overlays), 'Tradução não desenhada no overlay.'
+                if args.preview:
+                    image = window.overlays[0].grab().toImage()
+                    assert any(image.pixelColor(x, y).alpha() for y in range(0, image.height(), 4) for x in range(0, image.width(), 4)), 'Overlay sem pixels desenhados.'
+                    image.save(str(Path(args.preview).with_name('overlay-light-smoke.png')))
             if args.preview:
                 window.grab().save(args.preview)
             window.stop()
@@ -143,7 +159,7 @@ def main():
             if not enabled:
                 assert window.translation.thread is None
             assert not window.overlays
-            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('Ollama local real e cache passaram.' if args.local else 'OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.'))
+            finish(True,'MVP passou: captura/OCR reais, caixas e confiança, pixels iguais, troca/remoção, texto letra por letra, menus simultâneos, repetição, Pause/Start/Stop. '+('Argos real offline e cache passaram.' if args.argos else 'Google Tradutor real e cache passaram.' if args.google else 'Ollama local real e cache passaram.' if args.local else 'OpenAI real e cache passaram.' if args.translate else 'Tradução OFF: nenhuma chamada API.'))
     timer = QTimer()
     def guarded_check():
         try:

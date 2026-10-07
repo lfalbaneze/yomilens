@@ -22,11 +22,13 @@ def test_selection_drag_and_escape(monkeypatch):
         def finish(self,rect): self.finished.append(rect)
     controller = Controller()
     panel = SelectionPanel(controller,Rect(-1080,-544,1080,1920))
-    points = iter([(-1000,-500),(-800,-350),(-800,-350)])
-    monkeypatch.setattr('gamelens.mvp_ui.cursor_pixels',lambda:next(points))
-    press = QMouseEvent(QMouseEvent.Type.MouseButtonPress,QPointF(10,10),QPointF(10,10),Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
-    move = QMouseEvent(QMouseEvent.Type.MouseMove,QPointF(20,20),QPointF(20,20),Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
-    release = QMouseEvent(QMouseEvent.Type.MouseButtonRelease,QPointF(20,20),QPointF(20,20),Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier)
+    monkeypatch.setattr(panel, 'devicePixelRatioF', lambda: 2)
+    def inaccessible_cursor():
+        raise PermissionError('GetCursorPos: acesso negado')
+    monkeypatch.setattr('gamelens.mvp_ui.cursor_pixels', inaccessible_cursor)
+    press = QMouseEvent(QMouseEvent.Type.MouseButtonPress,QPointF(40,22),QPointF(40,22),Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
+    move = QMouseEvent(QMouseEvent.Type.MouseMove,QPointF(140,97),QPointF(140,97),Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
+    release = QMouseEvent(QMouseEvent.Type.MouseButtonRelease,QPointF(140,97),QPointF(140,97),Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier)
     panel.mousePressEvent(press)
     panel.mouseMoveEvent(move)
     panel.mouseReleaseEvent(release)
@@ -98,7 +100,7 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
     ],True,True,10)
     window.last_observation = (region,observation)
     window.display_observation(region,observation)
-    assert window.table.rowCount() == 2
+    assert window.table.rowCount() == 1
     def save(dialog):
         dialog.interval.setValue(750)
         dialog.confidence.setValue(80)
@@ -124,8 +126,64 @@ def test_settings_save_filter_cancel_and_restore_without_repeating_ocr(monkeypat
     window.configure()
     assert window.options == saved_options and path.read_text() == saved
     window.apply_options(MVPOptions())
+    assert window.table.rowCount() == 1 and len(window.preview.detections) == 1
+    window.apply_options(MVPOptions(confidence_percent=0))
     assert window.table.rowCount() == 2 and len(window.preview.detections) == 2
+    window.apply_options(MVPOptions())
     window.close()
     reopened = MVPWindow(settings_path=path)
     assert reopened.options == MVPOptions()
     reopened.close()
+
+
+def test_selection_open_failure_cleanup_cancel_and_retry(monkeypatch, tmp_path):
+    import pytest
+    from gamelens.mvp_ui import AreaSelection
+
+    class Capture:
+        monitors = [{}, {'left': -1080, 'top': -544, 'width': 1080, 'height': 1920},
+                    {'left': 0, 'top': 0, 'width': 1920, 'height': 1080}]
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    monkeypatch.setattr('mss.MSS', Capture)
+    monkeypatch.setattr('gamelens.mvp_ui.exclude', lambda *_: None)
+    panels = []
+    def fail_second(hwnd, monitor):
+        panels.append(next(p for p in app.topLevelWidgets()
+                           if isinstance(p, SelectionPanel) and p.winId() == hwnd))
+        if len(panels) == 2:
+            raise OSError('falha ao posicionar monitor')
+    monkeypatch.setattr('gamelens.mvp_ui.position', fail_second)
+    window = MVPWindow(settings_path=tmp_path/'settings.json')
+    previous = Rect(-500, -200, 200, 100)
+    window.region = previous
+    window.select_area()
+    assert window.selection is None and window.isVisible()
+    assert len(panels) == 2 and all(not p.isVisible() for p in panels)
+    assert 'falha ao posicionar monitor' in window.status_label.text()
+    assert window.start_button.isEnabled()
+
+    def inaccessible_cursor():
+        raise PermissionError('GetCursorPos: acesso negado')
+    monkeypatch.setattr('gamelens.mvp_ui.cursor_pixels', inaccessible_cursor)
+    monkeypatch.setattr('gamelens.mvp_ui.position', lambda *_: None)
+    window.select_area()
+    assert window.selection is not None and not window.isVisible()
+    selection = window.selection
+    selection.panels[0].keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert window.selection is None and window.isVisible() and window.region == previous
+    assert all(not p.isVisible() for p in selection.panels)
+
+    started = []
+    monkeypatch.setattr(window, 'start', lambda: started.append(window.region))
+    window.select_area()
+    selected = Rect(-1000, -500, 200, 150)
+    window.selection.finish(selected)
+    assert window.selection is None and window.isVisible()
+    assert window.region == selected and started == [selected]
+    window.close()
+
+    Capture.monitors = []
+    with pytest.raises(RuntimeError, match='Nenhum monitor'):
+        AreaSelection()

@@ -84,6 +84,17 @@ def test_simple_and_many_blocks_keep_ids_boxes_and_no_menu_context(session, capl
     assert 'セーブ' not in caplog.text and 'test-only-key' not in caplog.text
 
 
+def test_default_translation_waits_300ms_and_does_not_resend_same_text(session):
+    session.observe([detection('Save')])
+    dispatch(session, .299)
+    assert session.active_batch is None and not session.provider.calls
+    dispatch(session, .300)
+    spin(lambda: bool(session.blocks[0].translation))
+    session.observe([detection('Save')])
+    dispatch(session, 2)
+    assert len(session.provider.calls) == 1
+
+
 def test_debounce_typewriter_sends_only_stable_phrase(session):
     for i, text in enumerate(['こ','こん','こんに','こんにちは']):
         session.test_clock[0] = i*.15
@@ -98,6 +109,41 @@ def test_debounce_typewriter_sends_only_stable_phrase(session):
     assert session.blocks[0].revision == 4
 
 
+@pytest.mark.parametrize('fail_second', [False, True])
+def test_local_publishes_first_before_second_and_skips_removed_text(session, fail_second):
+    provider = session.provider
+    session.configure(replace(session.options, translation_backend='ollama'))
+    session.provider = provider
+    began, release = threading.Event(), threading.Event()
+    base = provider.translate
+    def delayed(jobs, *args):
+        if jobs[0].text == 'B':
+            began.set()
+            assert release.wait(2)
+            if fail_second:
+                raise TranslationError('Erro controlado no segundo texto.')
+        return base(jobs, *args)
+    provider.translate = delayed
+    session.observe([detection('A'), detection('B', 300), detection('C', 600)])
+    try:
+        dispatch(session)
+        spin(lambda: session.blocks[0].translation == 'TESTE|A')
+        assert not began.is_set() and len(provider.calls[0]) == 1
+        dispatch(session)
+        assert began.wait(1)
+        assert session.blocks[0].translation == 'TESTE|A'
+        session.observe([detection('A'), detection('B', 300)])
+        release.set()
+        spin(lambda: session.active_batch is None)
+        dispatch(session, 2)
+        assert session.blocks[0].translation == 'TESTE|A'
+        assert session.blocks[1].status == ('Erro' if fail_second else 'Traduzido')
+        assert session.active_batch is None
+        assert all(j.text != 'C' for jobs in provider.calls for j in jobs)
+    finally:
+        release.set()
+
+
 def test_maximum_wait_also_bounds_oscillating_ocr(session):
     for i in range(15):
         session.test_clock[0] = i*.1
@@ -107,6 +153,48 @@ def test_maximum_wait_also_bounds_oscillating_ocr(session):
     dispatch(session,1.51)
     spin(lambda: bool(session.blocks[0].translation))
     assert len(session.provider.calls) == 1
+
+
+@pytest.mark.parametrize('backend,limit', [('ollama', 1), ('openai', 16)])
+def test_cache_and_duplicates_do_not_wait_behind_request_limit(session, monkeypatch, backend, limit):
+    session.configure(replace(session.options, translation_backend=backend))
+    session.observe([detection(str(i), i*300) for i in range(limit+1)] +
+                    [detection('0', (limit+1)*300), detection('cached', (limit+2)*300)])
+    jobs = session.tracker.jobs(now=2, limit=len(session.blocks))
+    session.cache.put(session.cache.key(jobs[-1], session.options), 'TESTE|cached')
+    for block in session.blocks:
+        block.pending, block.burst = 0, 0
+    submitted = []
+    monkeypatch.setattr(session, 'submit', submitted.append)
+    dispatch(session, 2)
+    assert session.blocks[-1].translation == 'TESTE|cached'
+    assert len(submitted) == 1 and len(submitted[0].requests) == limit
+    assert len(submitted[0].jobs) == limit+1  # duplicata compartilha o pedido
+    waiting = session.blocks[limit]
+    assert not waiting.pending and waiting.burst == 0
+    session.complete(submitted[0], {j.block: 'TESTE|'+j.text for j in submitted[0].requests}, '', 10)
+    assert session.blocks[0].translation == session.blocks[-2].translation == 'TESTE|0'
+    # Oscilação recente ainda respeita a espera máxima original.
+    session.test_clock[0] = 2.05
+    session.observe([replace(b.detection, text='updated') if b is waiting else b.detection for b in session.blocks])
+    session.tick()
+    assert len(submitted) == 2 and submitted[-1].requests[0].text == 'updated'
+
+
+@pytest.mark.parametrize('backend', ['ollama', 'openai'])
+def test_repeated_dialogue_cache_matches_context_actually_sent(session, backend):
+    provider = session.provider
+    session.configure(replace(session.options, translation_backend=backend))
+    session.provider = provider
+    for index, text in enumerate(('こんにちは', 'さようなら', 'こんにちは')):
+        session.test_clock[0] = index
+        session.observe([replace(detection(text), dialogue=True)])
+        dispatch(session, index+.5)
+        spin(lambda: session.active_batch is None)
+        assert session.blocks[0].translation == 'TESTE|'+text
+    assert session.blocks[0].context
+    assert len(provider.calls) == (2 if backend == 'ollama' else 3)
+    assert session.blocks[0].status == ('Cache' if backend == 'ollama' else 'Traduzido')
 
 
 def test_repeated_phrase_and_duplicates_use_one_request_then_cache(session, caplog):
@@ -156,6 +244,36 @@ def test_late_a_is_discarded_and_never_appears_as_b(session, caplog):
     assert session.blocks[0].translation == 'TESTE|また明日。'
     assert not any(text == 'また明日。' and translated == 'TESTE|もう行かなくちゃ。' for text,translated in shown)
     assert 'TRANSLATION_DISCARDED_STALE' in caplog.text
+
+
+def test_cache_during_slow_request_preserves_waiting_jobs_and_avoids_idle_redraw(session):
+    session.observe([detection('cached')])
+    dispatch(session)
+    spin(lambda: session.active_batch is None)
+    session.observe([detection('slow')])
+    session.active_batch = batch(session)
+    active = session.active_batch
+    session.observe([detection('slow'), detection('cached', 300), detection('new', 600)])
+    waiting = session.blocks[2]
+    burst = waiting.burst
+    dispatch(session, 1)
+    assert session.blocks[1].translation == 'TESTE|cached'
+    assert session.blocks[1].status == 'Cache'
+    assert not waiting.pending and waiting.burst == burst
+    assert session.active_batch is active and len(session.provider.calls) == 1
+    changes = []
+    session.changed.connect(lambda: changes.append(True))
+    for _ in range(20):
+        session.tick()
+    assert not changes and not waiting.pending and waiting.burst == burst
+    session.complete(active, {active.requests[0].block: 'TESTE|slow'}, '', 500)
+    dispatch(session, 1.1)
+    spin(lambda: session.active_batch is None)
+    assert waiting.translation == 'TESTE|new' and len(session.provider.calls) == 2
+    changes.clear()
+    for _ in range(20):
+        session.tick()
+    assert not changes
 
 
 def test_out_of_order_delivery_cannot_overwrite_new_revision(session):

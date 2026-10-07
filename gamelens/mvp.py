@@ -11,18 +11,20 @@ from PySide6.QtCore import QObject, Signal
 from .core import Rect
 from .ocr import LocalOCR, OCR_LANGUAGES
 from .ollama_translation import OLLAMA_MODEL, LOCAL_MODELS, SOURCE_LANGUAGES
+from .argos_translation import MENU_GLOSSARY
 
 
 logger = logging.getLogger('gamelens.mvp')
+RESOURCE_MODES = {'normal': 'Máxima rapidez', 'balanced': 'Equilibrado', 'video': 'Priorizar vídeo (tradução na CPU)'}
 
 
 @dataclass(frozen=True)
 class MVPOptions:
-    interval_ms: int = 250
-    confidence_percent: int = 0
+    interval_ms: int = 1000
+    confidence_percent: int = 65
     translation_enabled: bool = True
     model: str = 'gpt-4.1-mini'
-    stable_ms: int = 400
+    stable_ms: int = 300
     ocr_language: str = 'japan'
     overlay_enabled: bool = True
     budget_usd: float = 1.0
@@ -33,9 +35,12 @@ class MVPOptions:
     translation_backend: str = 'ollama'
     source_language: str = 'ja'
     ollama_model: str = OLLAMA_MODEL
+    resource_mode: str = 'normal'
 
     @property
     def source(self):
+        if self.provider == 'argos':
+            return 'ja'
         return self.source_language if self.provider == 'ollama' else 'auto'
 
     @property
@@ -48,14 +53,19 @@ class MVPOptions:
 
     @property
     def translation_model(self):
+        if self.provider == 'argos':
+            return 'argos-ja_en-1.1-en_pb-1.9'
+        if self.provider == 'google':
+            return 'google-web'
         return self.ollama_model if self.provider == 'ollama' else self.model
 
     @property
     def glossary(self):
-        # O cache compartilhado já reserva espaço para glossário e contexto futuros.
-        return {}
+        return MENU_GLOSSARY.copy() if self.provider == 'argos' else {}
 
     def validate(self):
+        if not isinstance(self.resource_mode, str) or self.resource_mode not in RESOURCE_MODES:
+            raise ValueError('Escolha um modo de desempenho disponível.')
         if type(self.interval_ms) is not int or not 100 <= self.interval_ms <= 5000:
             raise ValueError('O intervalo precisa estar entre 100 e 5000 ms.')
         if type(self.confidence_percent) is not int or not 0 <= self.confidence_percent <= 100:
@@ -79,8 +89,8 @@ class MVPOptions:
                 raise ValueError('Tarifas precisam estar entre 0 e 10000 USD por milhão de tokens.')
         if self.cached_input_price > self.input_price:
             raise ValueError('A tarifa de entrada em cache não pode exceder a entrada normal.')
-        if self.translation_backend not in ('ollama', 'openai'):
-            raise ValueError('Escolha Ollama local ou OpenAI explicitamente.')
+        if self.translation_backend not in ('ollama', 'openai', 'google', 'argos'):
+            raise ValueError('Escolha Argos, Google Tradutor, Ollama local ou OpenAI explicitamente.')
         if self.ollama_model not in LOCAL_MODELS:
             raise ValueError('Escolha um modelo local disponível; não há fallback automático.')
         if self.source_language not in SOURCE_LANGUAGES:
@@ -151,7 +161,7 @@ class OCRSession(QObject):
     status = Signal(int, str)
     failed = Signal(int, str)
 
-    def __init__(self, ocr_factory=LocalOCR, capture_factory=None, interval=.25):
+    def __init__(self, ocr_factory=LocalOCR, capture_factory=None, interval=1.0):
         super().__init__()
         self.ocr_factory = ocr_factory
         self.capture_factory = capture_factory
@@ -164,13 +174,17 @@ class OCRSession(QObject):
         self.shutdown = False
         self.thread = None
         self.language = 'japan'
+        self.resource_mode = 'normal'
 
-    def set_language(self, language):
+    def set_language(self, language, resource_mode='normal'):
         if language not in OCR_LANGUAGES:
             raise ValueError('Idioma OCR inválido.')
+        if not isinstance(resource_mode, str) or resource_mode not in RESOURCE_MODES:
+            raise ValueError('Modo de desempenho inválido.')
         with self.condition:
-            if language != self.language:
+            if (language, resource_mode) != (self.language, self.resource_mode):
                 self.language = language
+                self.resource_mode = resource_mode
                 self.generation += 1
                 self.epoch += 1
                 self.condition.notify_all()
@@ -225,7 +239,7 @@ class OCRSession(QObject):
             factory = self.capture_factory or mss.MSS
             processor = None
             active_epoch = -1
-            active_language = None
+            active_config = None
             delivered_generation = -1
             captures = calls = skipped = 0
             with factory() as capture:
@@ -235,11 +249,14 @@ class OCRSession(QObject):
                         if self.shutdown:
                             return
                         generation, region, epoch, language = self.generation, self.region, self.epoch, self.language
-                    if processor is None or active_language != language:
+                        resource_mode = self.resource_mode
+                    if processor is None or active_config != (language, resource_mode):
                         self.status.emit(generation, 'Carregando modelo OCR local: '+OCR_LANGUAGES[language][0])
-                        ocr = self.ocr_factory(language) if self.ocr_factory is LocalOCR else self.ocr_factory()
+                        processor = None  # Libera o modelo antigo antes de carregar a nova configuração.
+                        ocr = self.ocr_factory(language, cpu_threads=10 if resource_mode == 'normal' else 2) if self.ocr_factory is LocalOCR else self.ocr_factory()
                         processor = FrameProcessor(ocr)
-                        active_language = language
+                        del ocr
+                        active_config = (language, resource_mode)
                     if epoch != active_epoch:
                         processor = FrameProcessor(processor.ocr)
                         active_epoch = epoch
@@ -270,7 +287,12 @@ class OCRSession(QObject):
                         self.status.emit(generation, 'Acompanhando' if observation.image_changed else 'Imagem igual — OCR reutilizado')
                     with self.condition:
                         if self.state == 'running' and generation == self.generation and not self.shutdown:
-                            self.condition.wait(timeout=self.interval)
+                            # Descanso proporcional evita OCR contínuo em fundos animados.
+                            delay = self.interval
+                            if resource_mode != 'normal':
+                                delay = max(delay, .25 if resource_mode == 'balanced' else .75,
+                                            observation.ocr_ms/1000 * (.5 if resource_mode == 'balanced' else 1))
+                            self.condition.wait(timeout=delay)
         except Exception as exc:
             logger.error('worker_error=%s', type(exc).__name__)
             with self.condition:

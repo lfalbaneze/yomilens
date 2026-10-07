@@ -1,6 +1,7 @@
 """Tradução via Ollama loopback; sem proxy, cloud, chave ou fallback."""
 import json
 import logging
+import re
 import socket
 import time
 from urllib import request, error
@@ -71,6 +72,10 @@ class OllamaProvider:
             if stop.is_set() or not allowed():
                 raise TranslationError('Envio local cancelado.', 'cancelled')
         model = settings.translation_model
+        options = {'temperature': 0, 'num_ctx': 4096, 'num_predict': 1024}
+        if settings.resource_mode != 'normal':
+            # ponytail: limite de camadas, não de VRAM; ajustar após medir no jogo.
+            options.update(num_gpu=8 if settings.resource_mode == 'balanced' else 0, num_thread=2)
         usage, translations = {}, {}
         try:
             check()
@@ -87,7 +92,7 @@ class OllamaProvider:
                 self.requests += 1
                 data = self.post('/api/chat', {'model': model, 'stream': False, 'think': False,
                     'messages': [{'role': 'user', 'content': translation_prompt(job.text, settings.source)}],
-                    'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': 1024}, 'keep_alive': '5m'})
+                    'options': options, 'keep_alive': '5m'})
                 for native, common, attribute in (('prompt_eval_count', 'input_tokens', 'input_tokens'), ('eval_count', 'output_tokens', 'output_tokens')):
                     count = data.get(native)
                     if type(count) is int and count >= 0:
@@ -101,6 +106,11 @@ class OllamaProvider:
                     data.get('done_reason', 'stop') != 'stop' or not isinstance(message, dict) or message.get('role') != 'assistant'):
                     raise TranslationError('Resposta local incompleta ou inválida; nenhuma tradução aplicada.', 'local_response')
                 text = message.get('content')
+                if isinstance(text, str):
+                    # Qwen pode ecoar o controle ao final de uma tradução válida.
+                    text = re.sub(r'\s*/(?:no_think|think)\s*$', '', text, flags=re.IGNORECASE).strip()
+                if isinstance(text, str) and any(marker in text.lower() for marker in ('/no_think', '/think', '<think>', '</think>')):
+                    raise TranslationError('Modelo retornou comandos internos em vez de uma tradução limpa.', 'local_response')
                 translations.update(validate_response({'translations': [{'id': job.block, 'text': text}]}, (job,)))
             check()
             return TranslationResult(translations, usage)

@@ -6,7 +6,8 @@ from .core import Detection, Rect, deduplicate, group_dialogue, infer_wrapped_di
 
 # Cada opção usa um modelo oficial compartilhado por idiomas do mesmo alfabeto.
 OCR_LANGUAGES = {
-    'japan': ('Japonês', 'japan_PP-OCRv3_mobile_rec'),
+    'japan': ('Japonês — leve', 'japan_PP-OCRv3_mobile_rec'),
+    'japan_quality': ('Japonês — maior precisão (mais lento)', 'PP-OCRv5_server_rec'),
     'ch': ('Chinês / japonês / inglês', 'PP-OCRv5_server_rec'),
     'latin': ('Latinos: inglês, espanhol, francês, alemão, português…', 'latin_PP-OCRv5_mobile_rec'),
     'korean': ('Coreano', 'korean_PP-OCRv5_mobile_rec'),
@@ -23,16 +24,21 @@ OCR_LANGUAGES = {
 
 
 class LocalOCR:
-    def __init__(self, language='japan'):
+    def __init__(self, language='japan', cpu_threads=10):
+        if type(cpu_threads) is not int or not 1 <= cpu_threads <= 64:
+            raise ValueError('Threads OCR precisa estar entre 1 e 64.')
         os.environ.setdefault('PADDLE_PDX_CACHE_HOME', str(Path(__file__).resolve().parent.parent / '.models'))
+        os.environ.setdefault('PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK', 'True')
         from paddleocr import PaddleOCR
         recognition = OCR_LANGUAGES[language][1]
         version = 'PP-OCRv3' if 'v3' in recognition else 'PP-OCRv5'
         self.model = PaddleOCR(
             text_detection_model_name=f'{version}_mobile_det',
-            text_recognition_model_name=recognition, device='cpu',
+            text_recognition_model_name=recognition, device='cpu', cpu_threads=cpu_threads,
             use_doc_orientation_classify=False, use_doc_unwarping=False,
             use_textline_orientation=False,
+            text_det_limit_side_len=960, text_det_limit_type='max',
+            text_rec_score_thresh=0,
         )
 
     def recognize(self, image, origin, region='monitor', dialogue=False, confidence=.65):

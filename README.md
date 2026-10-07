@@ -2,15 +2,31 @@
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
-Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR → sobreposição nas caixas originais**. O padrão é **Ollama local com `qwen3:8b` (download de 5,2 GB)**, sem chave ou cobrança de API. OpenAI permanece uma opção paga explícita. Uma falha local **nunca aciona OpenAI automaticamente**. O painel mostra original, tradução, confiança, coordenadas, ID e status.
+O OCR padrão **Japonês — leve** usa `PP-OCRv3_mobile_det` + `japan_PP-OCRv3_mobile_rec`, locais e sem LLM. O reconhecedor pesado continua disponível em **Japonês — maior precisão (mais lento)**. A detecção limita o maior lado a 960 pixels; o reconhecimento lê os recortes da imagem original. Os modelos instalados são reutilizados e a sondagem de conectividade aos servidores de modelos foi desativada; um modelo ainda não instalado precisa de download. **Nesta máquina, a tradução está configurada para Argos offline.**
+
+A confiança mínima padrão é 65%; a tela avisa quando o filtro esconde todos os textos. Traduções junto às bordas podem se expandir e se reposicionar dentro da seleção; se não houver espaço legível sem colisão, o aviso e a tabela continuam disponíveis. Um controle `/no_think` ou `/think` isolado no final da resposta é removido; respostas vazias, tags de raciocínio e controles no meio do texto continuam recusados. Reinicie o aplicativo para carregar as correções. Fontes pixeladas precisam ser verificadas no jogo; o modelo leve pode reconhecer menos detalhes que o pesado.
+
+Implementa **captura de uma única região → PaddleOCR multilíngue local → tradução pt-BR → sobreposição nas caixas originais**. Em Configurações, escolha **Argos offline**, **Google Tradutor pela internet**, **Ollama local** ou **OpenAI paga**. Nenhum provedor aciona outro automaticamente. O painel mostra original, tradução, confiança, coordenadas, ID e status. Configurações antigas sem provedor explícito continuam usando Ollama; não são migradas silenciosamente para envio pela internet.
 
 Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: japonês; chinês/japonês/inglês; latinos (inglês, espanhol, francês, alemão, português etc.); coreano; russo/ucraniano; outros cirílicos; árabe/persa/urdu; hindi/nepalês; tailandês; grego; tâmil; telugu; georgiano. **A seleção do modelo OCR é manual**. No Ollama, selecione também **Idioma de origem local**: não há detecção automática implementada. Japonês → português brasileiro foi exercitado com o modelo real; outros pares ainda precisam de validação. OpenAI continua pedindo identificação da origem por bloco. A cobertura depende dos modelos oficiais instalados e não garante literalmente qualquer idioma, fonte ou texto misto. Consulte a [cobertura multilíngue oficial do PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
+
+## Texto pixelado
+
+Selecione apenas o interior da caixa de diálogo e use **Japonês — maior precisão (mais lento)**. Nos dois prints fornecidos, o modelo leve confundiu muitos caracteres; o de maior precisão melhorou a leitura, mas ainda errou nomes. Não há correção automática desses nomes nem garantia de leitura exata. A confiança é uma estimativa do OCR, não uma verificação do conteúdo. A configuração local foi ajustada para 85%: leituras fracas podem não gerar tradução. Isso não elimina todo erro de alta confiança.
+
+Para repetir a comparação offline com modelos já instalados (o print não é incluído no repositório):
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.pixel_evaluation 'seu-print.png' --rect 95 755 1455 205
+```
+
+`--rect` recebe x, y, largura e altura em pixels; omita para testar a imagem inteira. O relatório mostra texto bruto, confiança, aceitação pelo filtro e tempo de duas leituras. Os limites observados estão em `VALIDATION.md`.
 
 ## Abrir com dois cliques
 
 Nesta máquina, há atalhos com ícone próprio na área de trabalho e nesta pasta:
 
-- **YomiLens**: inicia/reutiliza o Ollama local e abre o aplicativo, sem janela de terminal. Se você escolheu OpenAI nas configurações, não inicia Ollama.
+- **YomiLens**: abre o aplicativo sem janela de terminal. Inicia/reutiliza Ollama somente quando esse provedor estiver selecionado; Google Tradutor e OpenAI não iniciam o serviço local.
 - **YomiLens - Teste japones**: abre a janela de teste, agora com um seletor de vários idiomas.
 
 Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois de baixar o projeto ou mover a pasta (após preparar o ambiente):
@@ -43,7 +59,46 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 O ambiente `.venv` e os modelos OCR já foram preparados nesta máquina. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual.
 
-## Tradução local sem API paga
+## Argos offline — opção selecionada nesta máquina
+
+Argos 1.11.0 traduz **japonês → inglês → português brasileiro**, com pacotes `ja_en` 1.1 e `en_pb` 1.9. Usa CPU, int8 e duas threads; os modelos ficam carregados no worker. Não há conta, chave, envio de texto ou fallback online. A instalação baixa arquivos públicos; a tradução usa somente arquivos locais. Os menus exatos `セーブ`, `ロード` e `終了` usam um pequeno glossário (Salvar, Carregar, Sair), incluindo a confusão OCR observada `ロ一ド`. Outras frases usam os modelos reais. O cache existente reaproveita resultados, e respostas canceladas/antigas continuam descartadas.
+
+Instalação e testes (já executados nesta máquina):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m gamelens.argos_models
+.\.venv\Scripts\python.exe -m tests.mvp.argos_evaluation
+.\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --argos --resource-mode balanced --interval-ms 300 --stable-ms 150 --monitor 2 --preview logs/argos-smoke.png
+```
+
+Os modelos e arquivos de instalação ocupam aproximadamente 402 MB em `.models/argos`, além das bibliotecas Python. Fonte: [Argos](https://github.com/argosopentech/argos-translate), [pacotes oficiais](https://github.com/argosopentech/argospm-index), [espelho oficial usado](https://data.argosopentech.com/argospm/v1/), [MiniSBD](https://github.com/LibreTranslate/MiniSBD). O instalador é explícito; o aplicativo não baixa modelos ao traduzir. Mantenha os arquivos de licença/metadados dos pacotes. O OCR continua exigindo seus próprios modelos locais.
+
+**Limites medidos:** primeira frase do teste isolado levou cerca de 3,1 s com carregamento; frases seguintes, 60–68 ms. Menus do glossário foram imediatos. Esses tempos não incluem captura/OCR. A qualidade varia: uma frase sobre espada ficou correta, mas uma frase sobre usar poção virou “Você usa drogas de recuperação?”. O intermediário inglês também pode permanecer na saída quando o OCR perde pontuação. Não há garantia de qualidade em diálogos ou itens desconhecidos. A configuração Argos atual aceita japonês; trocar apenas o grupo OCR não instala outro par de tradução.
+
+## Google Tradutor pela internet, sem LLM local
+
+Em **Configurações → Provedor de tradução**, escolha **Google Tradutor — internet, sem modelo local**. Foi a seleção anterior desta máquina; recebeu bloqueio HTTP 302 e foi substituída por Argos. O OCR continua no PC. Somente os textos reconhecidos na região selecionada são enviados por HTTPS a `translate.googleapis.com`; não são enviadas imagens, coordenadas, histórico ou chave OpenAI. Qualquer texto sensível que estiver na região também poderá ser enviado. A origem é detectada pelo serviço e o destino solicitado é `pt-BR`.
+
+Não exige instalação, download de LLM, Ollama ou chave de API. É uma integração com endpoint **web experimental**, não a API oficial contratada do Google Cloud: pode mudar, limitar ou bloquear acesso, conforme o [aviso no fórum do Google](https://discuss.google.dev/t/translate-googleapis-com-translate-a/126639). Não há garantia sobre a arquitetura usada internamente pelo serviço remoto; não roda LLM de tradução neste computador.
+
+O aplicativo permite **até dois pedidos Google simultâneos**, publica cada resposta assim que chega e reaproveita o cache. Um item lento não bloqueia todos os seguintes; cópias de um texto ainda em voo aguardam o mesmo resultado. O início dos pedidos continua separado por pelo menos 250 ms no provedor, sem aumentar o limite anterior de envios. Redirecionamentos HTTP 3xx e erros 403/429 interrompem novos envios automáticos; pause, aguarde e desligue/ligue Tradução para tentar novamente mais tarde. Não há tentativa de contornar bloqueios. Falta de internet, timeout ou resposta inválida aparece no diagnóstico. Não há fallback para Ollama ou API paga. O botão **Testar tradução** usa o mesmo provedor. O limite de gastos OpenAI não bloqueia Google Tradutor.
+
+Nesta máquina, o intervalo foi ajustado para **300 ms** e a estabilização para **150 ms**. Equilibrado conserva duas threads OCR e descanso proporcional à duração da leitura; o piso desse descanso é 250 ms. Isso reduz a espera do aplicativo, mas não elimina a latência ou os bloqueios do Google.
+
+Se o Google bloquear o acesso, o painel informa o erro e os itens sem tradução ficam como **API bloqueada**. Textos disponíveis no cache desta abertura continuam aparecendo nas caixas; o bloqueio não significa que os demais estão apenas demorando. O cache é apagado ao fechar o programa, e reiniciar não resolve um bloqueio do serviço.
+
+Depois de atualizar o código, feche a janela antiga, abra pelo atalho e selecione a área do jogo. O processo antigo não recarrega o código/configuração sozinho.
+
+Teste completo que envia somente as frases da janela de demonstração ao Google:
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --google --resource-mode balanced --monitor 2 --preview logs/google-smoke.png
+```
+
+O argumento `--monitor 2` exige segundo monitor; remova-o para testar no principal. Não mova nem cubra a janela de demonstração durante o teste.
+
+## Tradução local sem API paga (opção Ollama)
 
 1. Instale o [Ollama oficial para Windows](https://ollama.com/download/windows). Reabra o PowerShell se `ollama` não estiver no PATH.
 2. Inicie o serviço local e baixe o modelo (cerca de **5,2 GB**):
@@ -149,21 +204,23 @@ Para **Medabots japonês no OBS**, primeiro mantenha uma cena fixa, a prévia vi
 
 A sobreposição acompanha as coordenadas dos blocos traduzidos e deixa os cliques passarem para o jogo. Pause, Stop, OFF, nova seleção, mudança do idioma OCR e texto removido escondem as traduções correspondentes. **Sobreposição: OFF** esconde apenas o overlay: a tradução continua na tabela. A fonte cresce conforme a altura disponível nas caixas grandes de diálogo; menus pequenos continuam reduzindo a fonte para caber. Texto longo pode ocupar espaço livre ao redor da caixa; se não couber sem colisão, o aviso informa e a tradução continua na tabela. A caixa é coberta por um painel escuro, sem reconstrução do fundo do jogo. A aplicação começa parada e não captura antes de você selecionar/iniciar.
 
+Para compartilhar a tradução, clique **Copiar print traduzido** e cole com **Ctrl+V**. O botão copia a última imagem reconhecida da área selecionada com a sobreposição visível, sem as caixas verdes de diagnóstico. Espere a tradução aparecer antes de copiar. Os prints comuns do Windows omitem o painel e a sobreposição porque ambos ficam excluídos da captura para não realimentar o OCR.
+
 ## Configuração fácil
 
 Clique **Configurações**, ao lado de Start/Pause/Stop:
 
-- **Intervalo entre leituras:** 100–5000 ms. Menor atualiza mais rápido; maior economiza CPU. Padrão: 250 ms, somado ao tempo do OCR.
-- **Confiança mínima para exibir:** 0–100%. Padrão: 0%, para mostrar todos os resultados no diagnóstico. Valores maiores escondem caixas e texto de baixa confiança.
-- **Provedor:** Ollama local (padrão) ou OpenAI (API paga explícita).
+- **Intervalo entre leituras:** 100–5000 ms. Menor atualiza mais rápido; maior economiza CPU. Padrão: 1000 ms (1 segundo), somado ao tempo do OCR.
+- **Confiança mínima para exibir:** 0–100%. Padrão: 65%. Valores maiores escondem caixas e texto de baixa confiança; 0% mostra todos os resultados para diagnóstico.
+- **Provedor:** Google Tradutor (internet), Ollama local ou OpenAI (API paga explícita).
 - **Idioma de origem local:** manual, japonês por padrão. Não há autodetecção local; outros pares selecionáveis ainda não foram validados linguisticamente.
 - **Idioma / grupo do OCR:** selecione o sistema de escrita do jogo; o primeiro uso de um grupo baixa seu modelo oficial fora da thread da interface. Destino da tradução: português brasileiro.
 - **Modelo OpenAI:** identificador configurável; padrão `gpt-4.1-mini`. Modelo/tarifas/teto pagos aparecem apenas ao escolher OpenAI. Ollama permite escolher Qwen3 8B (5,2 GB, padrão) ou TranslateGemma 4B (3,3 GB); confirme que o modelo escolhido foi baixado.
-- **Intervalo de estabilização:** 100–1500 ms; padrão 400 ms. Texto que continua mudando tem espera máxima de 1500 ms.
+- **Intervalo de estabilização:** 100–1500 ms; padrão 300 ms antes de solicitar a tradução de texto novo. Texto que continua mudando tem espera máxima de 1500 ms.
 - **Tradução ON/OFF:** também disponível diretamente no painel; padrão ON. OpenAI sem chave não envia pedidos; Ollama não usa chave.
 - **Sobreposição:** padrão ON; também tem botão no painel. Não intercepta mouse/teclado. Se o Windows recusar a exclusão da captura, o overlay é fechado e a tradução continua na tabela.
 
-Se o cenário estiver sendo reconhecido como texto, selecione somente a caixa de diálogo e experimente **60%** nesse filtro; ele também impede a tradução dos blocos filtrados. Esse valor é um ponto de partida, não garantia de precisão, e pode esconder falas legítimas de baixa confiança. Compare o **Texto original** da tabela com o jogo: tradução não corrige automaticamente OCR errado. O padrão de diagnóstico 0% foi preservado.
+Se o cenário estiver sendo reconhecido como texto, selecione somente a caixa de diálogo e ajuste o filtro; ele também impede a tradução dos blocos filtrados. Se um item não aparecer, reduza temporariamente a confiança para diagnosticar. Compare o **Texto original** da tabela com o jogo: tradução não corrige automaticamente OCR errado.
 
 **Salvar** aplica os ajustes e os guarda em `mvp-settings.json`, na pasta do aplicativo. São carregados automaticamente na próxima abertura; não é preciso editar arquivos. **Cancelar** preserva os ajustes anteriores. **Restaurar padrão** preenche os valores iniciais; confirme em Salvar.
 
@@ -171,9 +228,13 @@ Ao abrir esse diálogo, o acompanhamento é pausado e depois retoma se estava at
 
 ## Imagens iguais e responsividade
 
+Em **Configurações → Desempenho**, escolha **Equilibrado** para reduzir a disputa de recursos com jogo/vídeo: OCR e tradução local usam duas threads de inferência cada, Ollama recebe um limite de oito camadas na GPU e o OCR descansa pelo menos 750 ms ou metade do tempo da última leitura, o que for maior. **Priorizar vídeo** coloca a tradução na CPU e descansa pelo menos o tempo da última leitura. **Máxima rapidez** mantém o comportamento anterior. São limites de trabalho, não um teto percentual de CPU/GPU nem garantia de FPS. O modelo continua ocupando RAM; a tradução pode ficar mais lenta. Modelos, prompt e qualidade pretendida são os mesmos.
+
+A seleção fica salva. Trocar o modo invalida resultados em voo e recarrega o OCR; o Ollama aplica os limites no próximo pedido. Uma inferência já iniciada ainda pode terminar. Nesta máquina foi salvo **Equilibrado**; reinicie o app aberto para carregar o código e essa configuração. Um pedido de teste com Qwen3 nesse modo registrou cerca de 1,6 GB de VRAM pelo Ollama; o consumo real depende do modelo e do runtime. Parâmetros nativos: [threads do PaddleOCR](https://www.paddleocr.ai/main/en/version3.x/pipeline_usage/OCR.html) e [opções do Ollama](https://github.com/ollama/ollama/blob/main/api/types.go).
+
 Um worker de Python faz captura e OCR fora da thread Qt. Outro worker independente faz tradução (HTTP loopback no Ollama; HTTPS na OpenAI), com um lote em voo por vez. Não há fila de frames: depois do trabalho atual, captura o conteúdo mais recente. O modelo OCR é reutilizado durante Pause/Start/Stop; mudar o grupo troca o modelo no worker e invalida a leitura anterior. Sinais Qt entregam resultados; desenho, rastreamento e tabela ficam na thread da interface.
 
-A captura ocorre em um ciclo com espera configurável (250 ms por padrão) depois do trabalho. O tempo efetivo depende do OCR e da área. Cada imagem é comparada pixel a pixel com a última reconhecida. **Pixels idênticos não chamam PaddleOCR novamente.** Se a imagem mudar, executa OCR; se texto, caixas e confiança permanecerem iguais, não recria a tabela. A prévia acompanha a imagem atual.
+A captura ocorre em um ciclo com espera configurável (1 segundo por padrão) depois do trabalho. O tempo efetivo depende do OCR e da área; os modos de economia podem ampliar a espera. Cada imagem fica em memória e é comparada pixel a pixel com a última reconhecida. **Pixels idênticos não chamam PaddleOCR novamente:** mantém a imagem e a tradução exibidas e espera o próximo ciclo. Se a imagem mudar, executa OCR; se texto, caixas e confiança permanecerem iguais, não recria a tabela. A prévia acompanha a imagem atual. Somente o texto reconhecido é enviado ao tradutor, após a estabilização; não há upload da imagem.
 
 Uma animação de fundo altera a imagem e pode exigir uma nova leitura mesmo com texto igual: este MVP não implementa segmentação de movimento ou heurísticas para ignorar fundos. Sem OCR, não é possível garantir que uma mudança de pixels não introduziu texto novo. Para demonstrar a economia, selecione somente a área estática da janela de teste, deixando os botões de fora.
 
@@ -186,6 +247,10 @@ Cada bloco conserva um ID espacial e uma revisão do texto. Na OpenAI, respostas
 Depois de uma mudança de texto, um timer Qt aguarda 400 ms por padrão, mesmo que os pixels fiquem iguais e o OCR deixe de executar. Mudanças reiniciam o debounce, com limite de 1500 ms por período. Ao atingir o limite, pode traduzir uma fala ainda parcial; uma revisão futura precisa estabilizar novamente. Nenhuma API é chamada por cada caractere da animação de teste.
 
 O cache em memória guarda até 512 entradas por texto exato, origem (manual no Ollama; `auto` na OpenAI), destino `pt-BR`, provedor, modelo, glossário e contexto. Texto igual em caixas diferentes no mesmo lote gera somente um envio e volta para ambas por ID. Reaparições usam o cache; mudanças de provedor/modelo/origem usam uma chave diferente. O cache não persiste depois de fechar o aplicativo.
+
+Após estabilizar, frases em cache podem aparecer mesmo enquanto outra tradução está em andamento. Textos sem cache continuam aguardando o worker, sem reiniciar sua estabilização. O timer só solicita atualização da interface quando muda algum estado ou resultado.
+
+No Ollama, cada resposta concluída é aplicada antes de enviar o próximo texto. A tela é reavaliada entre pedidos: textos removidos não ficam numa fila antiga, e uma falha posterior não elimina traduções já prontas. Isso elimina a espera pelo lote inteiro; cada inferência ainda leva o tempo exigido pelo modelo. OpenAI mantém seus lotes.
 
 Estados: **Detectado**, **Aguardando estabilização**, **Traduzindo**, **Traduzido**, **Cache**, **Erro**. Em erro, o OCR continua. Ollama não repete pedidos automaticamente nem aciona um provedor pago. OpenAI mantém até três tentativas para erros transitórios, sujeitas ao controle de consumo. Depois de falhar, texto novo, Pause→Start ou OFF→ON permitem tentar a revisão novamente. Corrija primeiro serviço/modelo local ou configuração/acesso pago.
 

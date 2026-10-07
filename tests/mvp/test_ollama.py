@@ -28,6 +28,43 @@ def job(text='こんにちは', block='a'):
     return Job('session', block, 1, text, (), 'selected')
 
 
+@pytest.mark.parametrize('text', ['Loja /no_think vazia', '<think>raciocínio</think>Tradução'])
+def test_internal_commands_are_never_applied(monkeypatch, text):
+    provider = OllamaProvider()
+    monkeypatch.setattr(provider, 'post', lambda endpoint, payload: INFO if endpoint == '/api/show' else reply(text))
+    with pytest.raises(TranslationError, match='comandos internos'):
+        provider.translate((job(),), MVPOptions(), threading.Event(), lambda: True)
+
+
+def test_qwen_trailing_control_keeps_translation_but_never_accepts_empty(monkeypatch):
+    provider = OllamaProvider()
+    monkeypatch.setattr(provider, 'post', lambda endpoint, payload: INFO if endpoint == '/api/show' else reply('Loja vazia /no_think'))
+    assert provider.translate((job(),), MVPOptions(), threading.Event(), lambda: True)['a'] == 'Loja vazia'
+    monkeypatch.setattr(provider, 'post', lambda endpoint, payload: INFO if endpoint == '/api/show' else reply('/no_think'))
+    with pytest.raises(TranslationError):
+        provider.translate((job(),), MVPOptions(), threading.Event(), lambda: True)
+
+
+def test_japanese_wrapped_dialogue_keeps_context_and_discards_low_confidence():
+    session = TranslationSession(MVPOptions())
+    try:
+        session.observe([
+            Detection('ちょうど モーターを', Rect(500, 800, 600, 35), .9, 'selected'),
+            Detection('さがしていた ところなんだ', Rect(500, 840, 800, 35), .9, 'selected'),
+            Detection('空店', Rect(500, 900, 500, 35), .207, 'selected'),
+            Detection('MENU', Rect(50, 30, 70, 20), .95, 'selected'),
+        ])
+        texts = {b.detection.text for b in session.blocks}
+        assert texts == {'ちょうど モーターを\nさがしていた ところなんだ', 'MENU'}
+        dialogue = next(b.detection for b in session.blocks if b.detection.dialogue)
+        assert dialogue.rect == Rect(500, 800, 800, 75)
+        next(b for b in session.blocks if b.detection.dialogue).translation = 'Tradução anterior'
+        session.observe([Detection('セーブ', Rect(500, 800, 150, 35), .95, 'selected')])
+        assert all(not b.context for b in session.blocks)
+    finally:
+        session.close()
+
+
 def forbid_paid_and_key_read(monkeypatch):
     monkeypatch.setattr(OpenAIProvider, 'translate', lambda *a, **k: pytest.fail('Fallback pago proibido.'))
     original_get = os.environ.get

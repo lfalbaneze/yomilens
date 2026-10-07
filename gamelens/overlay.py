@@ -52,11 +52,12 @@ def fit_text(text, rect, obstacles, bounds, settings):
         layout, height = text_layout(text, font, rect.w-2*margin)
         if height <= rect.h-2*margin:
             return rect, layout
-    for width in (rect.w, min(bounds.w, max(rect.w, rect.w*1.5)), min(bounds.w, max(rect.w, rect.w*2))):
+    for width in dict.fromkeys((rect.w, min(bounds.w, rect.w*1.5), min(bounds.w, rect.w*2), bounds.w)):
         layout, height = text_layout(text, font, width-2*margin)
         height += margin*2
         for x, y in ((rect.x, rect.y), (rect.x, rect.y+rect.h-height), (rect.x+rect.w-width, rect.y)):
-            candidate = Rect(x, y, width, max(rect.h, height))
+            # Reposiciona caixas junto às bordas antes de desistir da tradução.
+            candidate = Rect(max(0, min(x, bounds.w-width)), max(0, min(y, bounds.h-max(rect.h, height))), width, max(rect.h, height))
             if candidate.x < 0 or candidate.y < 0 or candidate.x+candidate.w > bounds.w or candidate.y+candidate.h > bounds.h:
                 continue
             if all(candidate.intersection(o) == 0 for o in obstacles):

@@ -5,4 +5,5 @@ mss==10.2.0
 numpy==2.2.6
 paddleocr==3.4.0
 paddlepaddle==3.2.2
+argostranslate==1.11.0
 pytest==9.0.2
