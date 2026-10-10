@@ -1,0 +1,2 @@
+# Instalar com --no-deps: reutiliza opencv-contrib-python, sem outra variante de cv2.
+meikiocr==0.3.5

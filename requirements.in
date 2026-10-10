@@ -3,6 +3,8 @@
 PySide6==6.10.2
 mss==10.2.0
 numpy==2.2.6
+onnxruntime==1.30.0
+# OCR japonês de jogos: instalar requirements-ocr-games.txt com --no-deps após este ambiente.
 paddleocr==3.4.0
 paddlepaddle==3.2.2
 argostranslate==1.11.0

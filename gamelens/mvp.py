@@ -35,12 +35,14 @@ class MVPOptions:
     translation_backend: str = 'ollama'
     source_language: str = 'ja'
     ollama_model: str = OLLAMA_MODEL
-    resource_mode: str = 'normal'
+    resource_mode: str = 'balanced'
+    ocr_scale_percent: int = 100
+    capture_region: tuple | None = None
 
     @property
     def source(self):
         if self.provider == 'argos':
-            return 'ja'
+            return 'en' if self.source_language == 'en' else 'ja'
         return self.source_language if self.provider == 'ollama' else 'auto'
 
     @property
@@ -54,16 +56,23 @@ class MVPOptions:
     @property
     def translation_model(self):
         if self.provider == 'argos':
-            return 'argos-ja_en-1.1-en_pb-1.9'
+            return 'argos-en_pb-1.9' if self.source == 'en' else 'argos-ja_en-1.1-en_pb-1.9'
         if self.provider == 'google':
             return 'google-web'
         return self.ollama_model if self.provider == 'ollama' else self.model
 
     @property
     def glossary(self):
-        return MENU_GLOSSARY.copy() if self.provider == 'argos' else {}
+        return MENU_GLOSSARY.copy() if self.provider in ('argos', 'ollama') else {}
 
     def validate(self):
+        if self.capture_region is not None:
+            r = self.capture_region
+            if (not isinstance(r, tuple) or len(r) != 4 or any(type(v) is not int for v in r)
+                    or not 8 <= r[2] <= 16384 or not 8 <= r[3] <= 16384):
+                raise ValueError('Área salva inválida.')
+        if type(self.ocr_scale_percent) is not int or not 25 <= self.ocr_scale_percent <= 200:
+            raise ValueError('A escala OCR precisa estar entre 25 e 200%.')
         if not isinstance(self.resource_mode, str) or self.resource_mode not in RESOURCE_MODES:
             raise ValueError('Escolha um modo de desempenho disponível.')
         if type(self.interval_ms) is not int or not 100 <= self.interval_ms <= 5000:
@@ -104,7 +113,14 @@ class MVPOptions:
             return cls()
         if path.stat().st_size > 8192:
             raise ValueError('Arquivo de configurações grande demais.')
-        return cls(**json.loads(path.read_text(encoding='utf-8'))).validate()
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError('Configurações inválidas.')
+        if data.get('capture_region') is not None:
+            if not isinstance(data['capture_region'], list):
+                raise ValueError('Área salva inválida.')
+            data['capture_region'] = tuple(data['capture_region'])
+        return cls(**data).validate()
 
     def save(self, path):
         self.validate()
@@ -156,6 +172,7 @@ class FrameProcessor:
 
 
 class OCRSession(QObject):
+    captured = Signal(int, object, object)
     observed = Signal(int, object, object, object)
     metrics = Signal(int, object)
     status = Signal(int, str)
@@ -174,17 +191,21 @@ class OCRSession(QObject):
         self.shutdown = False
         self.thread = None
         self.language = 'japan'
-        self.resource_mode = 'normal'
+        self.resource_mode = 'balanced'
+        self.scale_percent = 100
 
-    def set_language(self, language, resource_mode='normal'):
+    def set_language(self, language, resource_mode='balanced', scale_percent=100):
         if language not in OCR_LANGUAGES:
             raise ValueError('Idioma OCR inválido.')
         if not isinstance(resource_mode, str) or resource_mode not in RESOURCE_MODES:
             raise ValueError('Modo de desempenho inválido.')
+        if type(scale_percent) is not int or not 25 <= scale_percent <= 200:
+            raise ValueError('Escala OCR inválida.')
         with self.condition:
-            if (language, resource_mode) != (self.language, self.resource_mode):
+            if (language, resource_mode, scale_percent) != (self.language, self.resource_mode, self.scale_percent):
                 self.language = language
                 self.resource_mode = resource_mode
+                self.scale_percent = scale_percent
                 self.generation += 1
                 self.epoch += 1
                 self.condition.notify_all()
@@ -203,11 +224,16 @@ class OCRSession(QObject):
             self.state = 'running'
             self.generation += 1
             generation = self.generation
-            if self.thread is None or not self.thread.is_alive():
-                self.thread = threading.Thread(target=self.run, daemon=True, name='captura-ocr')
-                self.thread.start()
+            self.prepare()
             self.condition.notify_all()
         return generation
+
+    def prepare(self):
+        """Carrega o OCR no mesmo worker, sem capturar a tela antes de Start."""
+        with self.condition:
+            if not self.shutdown and (self.thread is None or not self.thread.is_alive()):
+                self.thread = threading.Thread(target=self.run, daemon=True, name='captura-ocr')
+                self.thread.start()
 
     def pause(self):
         with self.condition:
@@ -245,29 +271,36 @@ class OCRSession(QObject):
             with factory() as capture:
                 while True:
                     with self.condition:
-                        self.condition.wait_for(lambda: self.shutdown or self.state == 'running')
+                        self.condition.wait_for(lambda: self.shutdown or self.state == 'running'
+                                                or active_config != (self.language, self.resource_mode, self.scale_percent))
                         if self.shutdown:
                             return
                         generation, region, epoch, language = self.generation, self.region, self.epoch, self.language
                         resource_mode = self.resource_mode
-                    if processor is None or active_config != (language, resource_mode):
+                        scale_percent = self.scale_percent
+                    image = None
+                    if self.current(generation):
+                        started = time.perf_counter()
+                        self.status.emit(generation, 'Capturando a área selecionada')
+                        image = np.asarray(capture.grab({'left': round(region.x), 'top': round(region.y), 'width': round(region.w), 'height': round(region.h)}))[:, :, :3].copy()
+                        capture_ms = (time.perf_counter()-started)*1000
+                        if not self.current(generation):
+                            continue
+                        if delivered_generation != generation:
+                            self.captured.emit(generation, region, image)
+                    if processor is None or active_config != (language, resource_mode, scale_percent):
                         self.status.emit(generation, 'Carregando modelo OCR local: '+OCR_LANGUAGES[language][0])
                         processor = None  # Libera o modelo antigo antes de carregar a nova configuração.
-                        ocr = self.ocr_factory(language, cpu_threads=10 if resource_mode == 'normal' else 2) if self.ocr_factory is LocalOCR else self.ocr_factory()
+                        ocr = self.ocr_factory(language, cpu_threads=4 if resource_mode == 'normal' else 2,
+                                               scale_percent=scale_percent) if self.ocr_factory is LocalOCR else self.ocr_factory()
                         processor = FrameProcessor(ocr)
                         del ocr
-                        active_config = (language, resource_mode)
+                        active_config = (language, resource_mode, scale_percent)
                     if epoch != active_epoch:
                         processor = FrameProcessor(processor.ocr)
                         active_epoch = epoch
                         captures = calls = skipped = 0
-                    if not self.current(generation):
-                        continue
-                    started = time.perf_counter()
-                    self.status.emit(generation, 'Capturando a área selecionada')
-                    image = np.asarray(capture.grab({'left': round(region.x), 'top': round(region.y), 'width': round(region.w), 'height': round(region.h)}))[:, :, :3].copy()
-                    capture_ms = (time.perf_counter()-started)*1000
-                    if not self.current(generation):
+                    if image is None or not self.current(generation):
                         continue
                     self.status.emit(generation, 'Reconhecendo texto')
                     observation = processor.process(image, region)
@@ -297,7 +330,7 @@ class OCRSession(QObject):
             logger.error('worker_error=%s', type(exc).__name__)
             with self.condition:
                 generation = self.generation
-                report = not self.shutdown and self.state == 'running'
+                report = not self.shutdown
                 self.thread = None
                 if report:
                     self.state = 'stopped'

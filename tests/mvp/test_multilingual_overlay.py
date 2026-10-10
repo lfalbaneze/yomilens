@@ -32,11 +32,15 @@ def test_translated_item_at_selection_edge_moves_inside_instead_of_disappearing(
 
 def test_multilingual_settings_models_and_cache(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setitem(__import__('sys').modules, 'paddleocr', SimpleNamespace(PaddleOCR=lambda **kwargs: calls.append(kwargs)))
+    monkeypatch.setitem(__import__('sys').modules, 'paddleocr', SimpleNamespace(
+        TextDetection=lambda **kwargs: calls.append(kwargs),
+        TextRecognition=lambda **kwargs: calls.append(kwargs)))
     for language, (_, model) in OCR_LANGUAGES.items():
+        if language == 'japan_game':
+            continue  # O caminho ONNX é verificado em test_ocr_games.py.
         LocalOCR(language)
-        assert calls[-1]['text_recognition_model_name'] == model
-        assert calls[-1]['text_detection_model_name'].endswith('_mobile_det')
+        assert calls[-1]['model_name'] == model
+        assert calls[-2]['model_name'].endswith('_mobile_det')
     options = MVPOptions(ocr_language='arabic', overlay_enabled=False)
     dialog = SettingsDialog(options)
     assert dialog.options() == options

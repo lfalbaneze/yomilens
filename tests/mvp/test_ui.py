@@ -66,6 +66,8 @@ def test_slow_ocr_keeps_qt_responsive_and_shows_coordinates(monkeypatch, tmp_pat
     QTimer.singleShot(80,loop.quit)
     loop.exec()
     assert len(ticks) >= 5 and window.table.rowCount() == 0
+    assert window.preview.image.width() == 200 and window.preview.region == window.region
+    assert window.preview.detections == []  # Captura disponível enquanto o OCR ainda está bloqueado.
     release.set()
     poll = QTimer()
     poll.timeout.connect(lambda:loop.quit() if window.table.rowCount() else None)

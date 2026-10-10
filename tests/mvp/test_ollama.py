@@ -10,7 +10,7 @@ import pytest
 from gamelens.core import Detection, Job, Rect, TranslationCache
 from gamelens.mvp import MVPOptions, OCRSession
 from gamelens.mvp_ui import MVPWindow, SettingsDialog
-from gamelens.mvp_translation import TranslationSession, TEST_PHRASE
+from gamelens.mvp_translation import TranslationSession, TEST_PHRASE, TEST_PHRASE_EN
 from gamelens.ollama_translation import OllamaProvider, OLLAMA_MODEL, NoRedirect, translation_prompt
 from gamelens.translator import OpenAIProvider, TranslationError
 from tests.mvp.test_diagnostics import app, spin
@@ -65,6 +65,27 @@ def test_japanese_wrapped_dialogue_keeps_context_and_discards_low_confidence():
         session.close()
 
 
+@pytest.mark.parametrize('ending', ['?', '.'])
+def test_english_wrapped_sentence_is_one_request_but_menus_and_complete_sentences_stay_separate(ending):
+    session = TranslationSession(MVPOptions(source_language='en', ocr_language='latin'))
+    try:
+        session.observe([
+            Detection('Could you give me a hand', Rect(100, 600, 420, 30), .95, 'selected'),
+            Detection('with this locked door'+ending, Rect(100, 640, 380, 30), .96, 'selected'),
+            Detection('Save', Rect(100, 100, 75, 30), .97, 'selected'),
+            Detection('Load', Rect(100, 140, 75, 30), .98, 'selected'),
+            Detection('This is already complete.', Rect(100, 300, 420, 30), .95, 'selected'),
+            Detection('Another complete sentence.', Rect(100, 340, 440, 30), .95, 'selected'),
+        ])
+        texts = {b.detection.text for b in session.blocks}
+        assert texts == {'Could you give me a hand\nwith this locked door'+ending,
+                         'Save', 'Load', 'This is already complete.', 'Another complete sentence.'}
+        dialogue = next(b.detection for b in session.blocks if b.detection.dialogue)
+        assert dialogue.rect == Rect(100, 600, 420, 70) and dialogue.confidence == .95
+    finally:
+        session.close()
+
+
 def forbid_paid_and_key_read(monkeypatch):
     monkeypatch.setattr(OpenAIProvider, 'translate', lambda *a, **k: pytest.fail('Fallback pago proibido.'))
     original_get = os.environ.get
@@ -106,8 +127,8 @@ def test_exact_single_message_prompt_loopback_no_proxy_no_key_json_schema_or_clo
     monkeypatch.setattr(provider.opener, 'open', transport)
     jobs = (job('こんにちは', 'a'), job('セーブ', 'b'))
     result = provider.translate(jobs, MVPOptions(budget_usd=0), threading.Event(), lambda: True)
-    assert result == {'a': 'TESTE: こんにちは', 'b': 'TESTE: セーブ'}
-    assert provider.requests == 2 and result.usage == {'input_tokens': 200, 'output_tokens': 20}
+    assert result == {'a': 'TESTE: こんにちは', 'b': 'Salvar'}
+    assert provider.requests == 1 and result.usage == {'input_tokens': 100, 'output_tokens': 10}
     assert all(not getattr(handler, 'proxies', {}) for handler in provider.opener.handlers)
     assert requests[0][1] == {'model': OLLAMA_MODEL}
     for _, payload in requests[1:]:
@@ -252,11 +273,15 @@ def test_local_test_button_uses_japanese_even_with_other_source_and_ocr_runs_dur
         window.test_translation_button.click()
         count = window.timings['captures']
         spin(lambda: window.timings['captures'] >= count+2)
-        assert len(payloads) == 1 and payloads[0]['messages'][0]['content'] == translation_prompt(TEST_PHRASE, 'ja')
+        assert len(payloads) == 1 and payloads[0]['messages'][0]['content'] == translation_prompt(TEST_PHRASE_EN, 'en')
         assert window.options.source_language == 'en'  # Não alterou a origem do jogo silenciosamente.
         release.set()
         spin(lambda: window.translation.active_batch is None)
         assert 'indisponível' in window.test_result_label.text()
+        assert TEST_PHRASE_EN in window.test_result_label.text() and TEST_PHRASE not in window.test_result_label.text()
+        assert 'frase em inglês' in window.test_warning_label.text()
+        window.apply_options(replace(window.options, source_language='ja'))
+        assert 'configuração anterior' in window.test_result_label.text()
         assert worker.state == 'running' and window.timings['ocr_calls'] == 1
         assert window.table.item(0, 4).text() == '-190, -90, 150, 30'
         assert window.translation.budget.snapshot()['requests'] == 0
@@ -293,3 +318,39 @@ def test_explicit_local_model_selection_uses_same_provider_and_separate_cache(mo
     assert result['a'] == 'TESTE: modelo anterior'
     assert all(payload['model'] == options.translation_model for payload in payloads)
     assert payloads[-1]['think'] is False
+
+
+def test_local_glossary_keeps_medarot_names_without_generating(monkeypatch):
+    provider = OllamaProvider()
+    calls = []
+    def post(endpoint, payload):
+        calls.append(endpoint)
+        assert endpoint == '/api/show'
+        return INFO
+    monkeypatch.setattr(provider, 'post', post)
+    options = MVPOptions(ollama_model='translategemma:4b')
+    result = provider.translate((job('メダロットG', 'g'), job('メダロット・ナビ', 'n')),
+                                options, threading.Event(), lambda: True)
+    assert result == {'g': 'Medarot G', 'n': 'Medarot Navi'}
+    assert calls == ['/api/show'] and provider.requests == 0 and result.usage == {}
+
+
+def test_dialogue_glossary_only_sends_present_terms_and_keeps_full_sentence(monkeypatch):
+    provider, payloads = OllamaProvider(), []
+    original = 'またメダロットはかせにあいにきたのかい?'
+    def post(endpoint, payload):
+        if endpoint == '/api/show':
+            return INFO
+        payloads.append(payload)
+        return reply('TESTE: resposta gerada')
+    monkeypatch.setattr(provider, 'post', post)
+    result = provider.translate((job(original),), MVPOptions(), threading.Event(), lambda: True)
+    assert result['a'] == 'TESTE: resposta gerada' and provider.requests == 1
+    prompt = payloads[0]['messages'][0]['content']
+    assert 'メダロットはかせ = professor Medarot' in prompt
+    assert 'Densuke Land' not in prompt and 'ensino fundamental' not in prompt
+    assert prompt.endswith('\n\n\n'+original)
+    assert payloads[0]['keep_alive'] == '2m'
+    english = translation_prompt('Keep an eye on him.', 'en', MVPOptions().glossary)
+    assert 'English (en)' in english and 'Brazilian Portuguese' in english
+    assert '先生' not in english and 'Medarot' not in english

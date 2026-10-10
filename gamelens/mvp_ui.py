@@ -6,17 +6,32 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
-from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF
+import os
+import subprocess
+from PySide6.QtCore import Qt, QObject, Signal, QPointF, QRectF, QTimer
 from PySide6.QtGui import QPainter, QColor, QImage, QPen, QIcon, QCursor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QDoubleSpinBox, QMessageBox, QLineEdit, QCheckBox, QComboBox, QGroupBox, QScrollArea)
 from .core import Rect
 from .mvp import OCRSession, MVPOptions, RESOURCE_MODES, between
-from .mvp_translation import TranslationSession, TEST_PHRASE
+from .mvp_translation import TranslationSession
 from .usage import MODEL_PRICES, prices
 from .ollama_translation import LOCAL_MODELS, SOURCE_LANGUAGES
 from .ocr import OCR_LANGUAGES
 from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
+
+
+def start_local_service():
+    """O atalho abre o painel direto; prepara Ollama sem bloquear a janela."""
+    script = Path(__file__).resolve().parent.parent/'iniciar-ollama-local.ps1'
+    try:
+        result = subprocess.run([str(Path(os.environ['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'),
+                                 '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+                                creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True, timeout=30)
+        if result.returncode:
+            logging.getLogger('gamelens.mvp').warning('Ollama local não iniciou; use Testar tradução para diagnóstico.')
+    except (OSError, subprocess.TimeoutExpired):
+        logging.getLogger('gamelens.mvp').warning('Ollama local não iniciou; use Testar tradução para diagnóstico.')
 
 
 def cursor_pixels():
@@ -125,10 +140,13 @@ class Preview(QWidget):
         self.setMinimumSize(320, 180)
 
     def set_observation(self, region, observation):
-        image = observation.image
+        self.set_capture(region, observation.image)
+        self.detections = observation.detections
+
+    def set_capture(self, region, image):
         # MSS fornece BGR; QImage.copy() mantém os dados válidos após a entrega do worker.
         self.image = QImage(image.data, image.shape[1], image.shape[0], image.strides[0], QImage.Format.Format_BGR888).copy()
-        self.region, self.detections = region, observation.detections
+        self.region, self.detections = region, []
         self.update()
 
     def clear(self):
@@ -158,6 +176,7 @@ class Preview(QWidget):
 class SettingsDialog(QDialog):
     def __init__(self, options, parent=None):
         super().__init__(parent)
+        self.capture_region = options.capture_region
         self.setWindowTitle('Configurações do YomiLens')
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
@@ -169,7 +188,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(scroll)
         self.resize(550, 620)
         self.backend = QComboBox()
-        self.backend.addItem('Argos — offline, japonês → português brasileiro', 'argos')
+        self.backend.addItem('Argos — offline, inglês/japonês → português brasileiro', 'argos')
         self.backend.addItem('Google Tradutor — internet, sem modelo local', 'google')
         self.backend.addItem('Ollama local — sem API paga', 'ollama')
         self.backend.addItem('OpenAI — API paga, seleção explícita', 'openai')
@@ -178,7 +197,7 @@ class SettingsDialog(QDialog):
         self.online_note = QLabel('Envia somente os textos reconhecidos ao Google Tradutor; as imagens ficam no PC.\nSem chave de API. Integração web experimental, sujeita a limites e indisponibilidade.')
         self.online_note.setWordWrap(True)
         form.addRow(self.online_note)
-        self.argos_note = QLabel('Argos usa os pacotes locais japonês → inglês → português brasileiro.\nFunciona offline; a passagem pelo inglês pode perder nuances. A primeira tradução carrega os modelos.')
+        self.argos_note = QLabel('Inglês → português brasileiro direto na CPU, sem usar memória da GPU.\nJaponês passa pelo inglês e pode perder nuances. A primeira tradução carrega os modelos locais.')
         self.argos_note.setWordWrap(True)
         form.addRow(self.argos_note)
         self.local_model = QComboBox()
@@ -218,7 +237,13 @@ class SettingsDialog(QDialog):
             self.language.addItem(label, code)
         self.language.setCurrentIndex(self.language.findData(options.ocr_language))
         form.addRow('Idioma / grupo do OCR', self.language)
-        form.addRow(QLabel('Ollama usa a origem selecionada, sem detecção automática.\nEscolha também o grupo de escrita correto para o OCR.\nUm novo grupo OCR baixa seu modelo na primeira utilização.'))
+        self.ocr_scale = QSpinBox()
+        self.ocr_scale.setRange(25, 200)
+        self.ocr_scale.setSuffix(' %')
+        self.ocr_scale.setValue(options.ocr_scale_percent)
+        form.addRow('Escala da imagem para OCR', self.ocr_scale)
+        form.addRow(QLabel('Texto pixelado ampliado: experimente 50%. Texto pequeno: 100%.\nA prévia e a sobreposição mantêm o tamanho original.'))
+        form.addRow(QLabel('Ollama usa a origem selecionada, sem detecção automática.\nPrepare o MeikiOCR antes de usar, conforme o README.\nGrupos Paddle ainda não instalados baixam modelos na primeira utilização.'))
         form.addRow('Idioma destino', QLabel('Português brasileiro (pt-BR)'))
         self.paid_group = QGroupBox('OpenAI opcional — API paga')
         paid = QFormLayout(self.paid_group)
@@ -275,14 +300,22 @@ class SettingsDialog(QDialog):
     def provider_changed(self):
         paid = self.backend.currentData() == 'openai'
         local = self.backend.currentData() == 'ollama'
+        argos = self.backend.currentData() == 'argos'
+        source = self.source.currentData()
+        self.source.clear()
+        for code, (label, _) in SOURCE_LANGUAGES.items():
+            if not argos or code in ('ja', 'en'):
+                self.source.addItem(label, code)
+        self.source.setCurrentIndex(max(0, self.source.findData(source)))
         self.paid_group.setVisible(paid)
         self.online_note.setVisible(self.backend.currentData() == 'google')
-        self.argos_note.setVisible(self.backend.currentData() == 'argos')
-        self.source.setEnabled(local)
+        self.argos_note.setVisible(argos)
+        self.source.setEnabled(local or argos)
         self.local_model.setEnabled(local)
 
     def restore_defaults(self):
         defaults = MVPOptions()
+        self.capture_region = defaults.capture_region
         self.interval.setValue(defaults.interval_ms)
         self.resource_mode.setCurrentIndex(self.resource_mode.findData(defaults.resource_mode))
         self.confidence.setValue(defaults.confidence_percent)
@@ -290,6 +323,7 @@ class SettingsDialog(QDialog):
         self.stable.setValue(defaults.stable_ms)
         self.enabled.setChecked(defaults.translation_enabled)
         self.language.setCurrentIndex(self.language.findData(defaults.ocr_language))
+        self.ocr_scale.setValue(defaults.ocr_scale_percent)
         self.overlay.setChecked(defaults.overlay_enabled)
         self.budget.setValue(defaults.budget_usd)
         self.model_prices(defaults.model)
@@ -307,7 +341,8 @@ class SettingsDialog(QDialog):
                           self.language.currentData(), self.overlay.isChecked(), self.budget.value(),
                           self.model.text().strip(), *(widget.value() for widget in self.rates),
                           self.backend.currentData(), self.source.currentData(), self.local_model.currentData(),
-                          resource_mode=self.resource_mode.currentData()).validate()
+                          resource_mode=self.resource_mode.currentData(),
+                          ocr_scale_percent=self.ocr_scale.value(), capture_region=self.capture_region).validate()
 
 
 class MVPWindow(QMainWindow):
@@ -328,7 +363,9 @@ class MVPWindow(QMainWindow):
             self.options = MVPOptions()
             configuration_error = 'Configuração inválida ou inacessível. Usando valores padrão; abra Configurações para corrigir.'
         self.session.interval = self.options.interval_ms/1000
-        self.session.set_language(self.options.ocr_language, self.options.resource_mode)
+        if self.options.capture_region is not None:
+            self.region = Rect(*self.options.capture_region)
+        self.session.set_language(self.options.ocr_language, self.options.resource_mode, self.options.ocr_scale_percent)
         self.translation = TranslationSession(self.options, provider, self)
         self.overlays = []
         self.overlay_error = ''
@@ -389,6 +426,8 @@ class MVPWindow(QMainWindow):
         layout.addWidget(diagnostic)
         self.render_diagnostics()
         self.region_label = QLabel('Área: nenhuma. Selecione um retângulo sobre a tela.')
+        if self.region is not None:
+            self.region_label.setText(f'Última área: x={self.region.x}, y={self.region.y}, largura={self.region.w}, altura={self.region.h} px. Start retoma; Selecionar área muda o recorte.')
         layout.addWidget(self.region_label)
         self.preview = Preview()
         layout.addWidget(self.preview, 2)
@@ -404,7 +443,8 @@ class MVPWindow(QMainWindow):
         self.table.setColumnWidth(6, 180)
         self.table.setColumnWidth(7, 85)
         layout.addWidget(self.table, 1)
-        self.status_label = QLabel('Parado. Selecione uma área; a seleção inicia o acompanhamento.')
+        self.status_label = QLabel('Parado. Start retoma a última área.' if self.region is not None else
+                                  'Parado. Selecione uma área; a seleção inicia o acompanhamento.')
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         self.translation_label = QLabel(self.translation.notice)
@@ -417,6 +457,7 @@ class MVPWindow(QMainWindow):
         layout.addWidget(self.metrics_label)
         self.translation_metrics_label = QLabel('Tradução: — | Total: —')
         layout.addWidget(self.translation_metrics_label)
+        self.session.captured.connect(self.on_captured)
         self.session.observed.connect(self.on_observed)
         self.session.metrics.connect(self.on_metrics)
         self.session.status.connect(self.on_status)
@@ -481,11 +522,11 @@ class MVPWindow(QMainWindow):
 
     def apply_options(self, options):
         options.save(self.settings_path)
-        language_changed = (options.ocr_language, options.resource_mode) != (self.options.ocr_language, self.options.resource_mode)
+        language_changed = (options.ocr_language, options.resource_mode, options.ocr_scale_percent) != (self.options.ocr_language, self.options.resource_mode, self.options.ocr_scale_percent)
         self.options = options
         if language_changed:
             self.clear_results()
-            self.session.set_language(options.ocr_language, options.resource_mode)
+            self.session.set_language(options.ocr_language, options.resource_mode, options.ocr_scale_percent)
         self.translation.configure(options)
         with self.session.condition:
             self.session.interval = options.interval_ms/1000
@@ -532,6 +573,13 @@ class MVPWindow(QMainWindow):
             self.region = rect
             self.clear_results()
             self.region_label.setText(f'Área física do desktop: x={rect.x}, y={rect.y}, largura={rect.w}, altura={rect.h} px')
+            options = replace(self.options, capture_region=tuple(round(v) for v in (rect.x, rect.y, rect.w, rect.h)))
+            try:
+                options.save(self.settings_path)
+                self.options = options
+            except (ValueError, OSError):
+                logger = logging.getLogger('gamelens.mvp')
+                logger.warning('Não foi possível salvar a última área.')
             self.start()
         else:
             self.status_label.setText('Seleção cancelada. A área anterior foi preservada; Start retoma.')
@@ -543,7 +591,7 @@ class MVPWindow(QMainWindow):
         try:
             self.session.start(self.region)
             self.translation.set_running(True)
-            self.status_label.setText('Iniciando captura + OCR...')
+            self.status_label.setText('Área selecionada. Iniciando captura + OCR...')
         except (ValueError, RuntimeError) as exc:
             self.status_label.setText(str(exc))
         self.update_buttons()
@@ -569,6 +617,10 @@ class MVPWindow(QMainWindow):
         self.translation.clear()
         self.table.setRowCount(0)
         self.metrics_label.setText('Captura: — | OCR: — | Chamadas OCR: 0 | Imagens iguais ignoradas: 0')
+
+    def on_captured(self, generation, region, image):
+        if self.session.current(generation):
+            self.preview.set_capture(region, image)
 
     def on_observed(self, generation, region, observation, timings):
         if not self.session.current(generation):
@@ -612,8 +664,10 @@ class MVPWindow(QMainWindow):
         argos = self.options.provider == 'argos'
         if argos:
             availability = getattr(self.translation.provider, 'availability', 'Provedor de teste.')
-            diagnostic = f'Argos offline • Japonês → português brasileiro (via inglês)\n{availability}'
-            self.test_warning_label.setText('Traduz uma frase japonesa neste PC.\nA primeira execução inclui o carregamento dos modelos.')
+            language = SOURCE_LANGUAGES[self.options.source][0]
+            route = 'direto' if self.options.source == 'en' else 'via inglês'
+            diagnostic = f'Argos offline • {language} → português brasileiro ({route})\n{availability}'
+            self.test_warning_label.setText(f'Traduz uma frase em {language.lower()} neste PC.\nA primeira execução inclui o carregamento dos modelos.')
         elif online:
             availability = getattr(self.translation.provider, 'availability', 'Provedor de teste.')
             diagnostic = f'Google Tradutor • Origem automática → português brasileiro\n{availability}\nSomente textos são enviados ao Google; as imagens e o OCR ficam neste computador.'
@@ -621,7 +675,8 @@ class MVPWindow(QMainWindow):
         elif local:
             availability = getattr(self.translation.provider, 'availability', 'Provedor de teste.')
             diagnostic = f'Ollama local • Modelo: {self.options.translation_model} • Origem: {SOURCE_LANGUAGES[self.options.source][0]} → pt-BR\n{availability}\nChave OpenAI não é necessária. Sem detecção automática e sem fallback pago.'
-            self.test_warning_label.setText('Testa uma frase japonesa → pt-BR no Ollama local. Usa CPU/GPU, sem cobrança de API.\nTradução experimental; o modelo escolhido pode errar. Sem modo thinking. Só inicia ao clicar; não baixa modelos.')
+            test_language = 'inglês' if self.options.source == 'en' else 'japonês'
+            self.test_warning_label.setText(f'Testa uma frase em {test_language} → pt-BR no Ollama local. Usa CPU/GPU, sem cobrança de API.\nTradução experimental; o modelo escolhido pode errar. Só inicia ao clicar; não baixa modelos.')
         else:
             key = 'Chave OpenAI detectada' if self.translation.key_detected else 'Chave OpenAI não detectada'
             diagnostic = f'{key} (somente presença da variável; não confirma autenticação).\nOpenAI selecionada explicitamente • Modelo: {self.options.model} • Origem automática → pt-BR'
@@ -635,14 +690,14 @@ class MVPWindow(QMainWindow):
         self.diagnostic_label.setText(f'Estado atual: {state}\n{diagnostic}' + ('' if online or argos else f'\nÚltima tentativa: {self.translation.last_attempt}'))
         self.test_translation_button.setEnabled(not busy and not blocked)
         self.test_translation_button.setText('Teste bloqueado' if blocked else 'Aguarde o pedido atual' if busy else 'Testar tradução')
-        self.test_translation_button.setToolTip('Aguarde a tentativa atual terminar.' if busy else blocked or 'Traduz uma frase japonesa pelo mesmo provedor e worker do jogo.')
+        self.test_translation_button.setToolTip('Aguarde a tentativa atual terminar.' if busy else blocked or 'Traduz uma frase de exemplo pelo mesmo provedor do jogo.')
         result = self.translation.test_result
         elapsed = '—' if result['elapsed'] is None else f"{result['elapsed']:.2f} ms (inclui retentativas, se houver)"
         if online or argos:
             name = 'Argos' if argos else 'Google Tradutor'
-            if result['provider'] == self.options.provider:
+            if result['provider'] == self.options.provider and (not argos or result['source'] == self.options.source):
                 elapsed = '—' if result['elapsed'] is None else f"{result['elapsed']/1000:.2f} s"
-                self.test_result_label.setText(f"Original: {TEST_PHRASE}\nTradução: {result['translation'] or '—'}\nResultado do teste: {result['state']}\nTempo: {elapsed}")
+                self.test_result_label.setText(f"Original: {result['original'] or '—'}\nTradução: {result['translation'] or '—'}\nResultado do teste: {result['state']}\nTempo: {elapsed}")
             else:
                 self.test_result_label.setText(f'Nenhum teste realizado para o {name}.')
             count_label = 'Traduções locais' if argos else 'Pedidos ao Google'
@@ -650,9 +705,10 @@ class MVPWindow(QMainWindow):
             return
         names = {'input_tokens': 'entrada', 'output_tokens': 'saída', 'total_tokens': 'total', 'cached_tokens': 'entrada em cache'}
         tokens = ', '.join(f'{names[k]}: {v}' for k, v in result['usage'].items()) or 'não informados pelo serviço'
-        previous = bool(result['provider']) and (result['provider'], result['model']) != (self.options.provider, self.options.translation_model)
+        previous = bool(result['provider']) and ((result['provider'], result['model']) != (self.options.provider, self.options.translation_model)
+                                               or (local and result['source'] != self.options.source))
         scope = 'Teste de configuração anterior — não valida o serviço atual.' if previous else 'Teste de uma frase — não verifica OCR, caixas ou qualidade da tradução.'
-        self.test_result_label.setText(f"{scope}\nOriginal: {TEST_PHRASE}\nTradução: {result['translation'] or '—'}\nResultado: {result['state']}\nServiço testado: {result['provider'] or '—'} • Modelo usado: {result['model'] or '—'}\nTempo da tentativa: {elapsed} • Tokens: {tokens}")
+        self.test_result_label.setText(f"{scope}\nOriginal: {result['original'] or '—'}\nTradução: {result['translation'] or '—'}\nResultado: {result['state']}\nServiço testado: {result['provider'] or '—'} • Modelo usado: {result['model'] or '—'}\nTempo da tentativa: {elapsed} • Tokens: {tokens}")
         usage = self.translation.budget.snapshot()
         cost = f"US$ {usage['cost']:.6f}" + (' (parcial)' if usage['unknown'] else '')
         if local:
@@ -763,4 +819,9 @@ def main():
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent/'assets'/'yomilens.ico')))
     window = MVPWindow()
     window.closed.connect(app.quit)
+    if window.options.provider == 'ollama':
+        import threading
+        threading.Thread(target=start_local_service, daemon=True, name='iniciar-ollama').start()
+    if window.options.ocr_language == 'japan_game':
+        QTimer.singleShot(0, window.session.prepare)
     return app.exec()

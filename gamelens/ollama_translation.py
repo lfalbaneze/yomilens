@@ -21,12 +21,24 @@ SOURCE_LANGUAGES = {
 }
 
 
-def translation_prompt(text, source):
+def translation_prompt(text, source, glossary=None):
     name = SOURCE_LANGUAGES[source][1]
+    instructions = ('This is video game dialogue. Use natural Brazilian Portuguese, translating idioms by meaning. '
+                    'Preserve who performs each action and who is being addressed. ')
+    if source == 'ja':
+        terms = '; '.join(f'{key} = {value}' for key, value in (glossary or {}).items() if key in text)
+        if terms:
+            instructions += f'Use these term translations: {terms}. '
+        # Exemplos de partículas evitam trocar o visitante pela pessoa visitada.
+        instructions += ('Grammar examples: 先生に会いに来た = I came to see the teacher; '
+                         '先生が会いに来た = The teacher came to see me; 見せて = Show me (not look). ')
+    elif source == 'en':
+        instructions += 'In game prices, gold is a currency (moedas de ouro). '
     # Formato oficial Ollama/TranslateGemma: uma mensagem, duas linhas vazias.
     return (f'You are a professional {name} ({source}) to Portuguese (pt-BR) translator. '
             f'Your goal is to accurately convey the meaning and nuances of the original {name} text '
             'while adhering to Portuguese grammar, vocabulary, and cultural sensitivities.\n'
+            f'{instructions}'
             'Produce only the Portuguese translation, without any additional explanations or commentary. '
             f'Please translate the following {name} text into Portuguese:\n\n\n{text}')
 
@@ -88,11 +100,15 @@ class OllamaProvider:
             # ponytail: um bloco por mensagem, como o modelo exige; paralelizar só após medir VRAM/latência.
             for job in jobs:
                 check()
+                known = settings.glossary.get(job.text.strip())
+                if known is not None:
+                    translations.update(validate_response({'translations': [{'id': job.block, 'text': known}]}, (job,)))
+                    continue
                 started = time.perf_counter()
                 self.requests += 1
                 data = self.post('/api/chat', {'model': model, 'stream': False, 'think': False,
-                    'messages': [{'role': 'user', 'content': translation_prompt(job.text, settings.source)}],
-                    'options': options, 'keep_alive': '5m'})
+                    'messages': [{'role': 'user', 'content': translation_prompt(job.text, settings.source, settings.glossary)}],
+                    'options': options, 'keep_alive': '2m'})
                 for native, common, attribute in (('prompt_eval_count', 'input_tokens', 'input_tokens'), ('eval_count', 'output_tokens', 'output_tokens')):
                     count = data.get(native)
                     if type(count) is int and count >= 0:

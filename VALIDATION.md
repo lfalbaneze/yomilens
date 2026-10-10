@@ -1,6 +1,117 @@
 ﻿# Validação do MVP — 7 de outubro de 2026
 
-## Prints pixelados — problema ainda parcialmente aberto
+## Redução de memória para inglês — 10 de outubro de 2026
+
+- Após o pedido para reduzir memória, inglês foi configurado em **Argos direto → PT-BR**, CPU/int8, duas threads e desempenho Equilibrado. Área, OCR Latinos, confiança 83%, escala e intervalos foram preservados. Qwen e TranslateGemma foram descarregados; `/api/ps` confirmou nenhum modelo Ollama residente. Não houve novo download. Ollama continua disponível por seleção explícita e agora usa `keep_alive=2m`, em vez de 15 minutos.
+- Reaproveitado `en_pb` 1.9 já instalado. O carregador agora exige apenas as etapas necessárias para a origem selecionada e troca as etapas quando a origem muda; japonês mantém `ja_en` 1.1 → `en_pb` 1.9. A chave de cache distingue inglês e japonês. Configurações, aviso do provedor e teste de tradução mostram a origem correta; Argos oferece somente japonês e inglês na seleção.
+- Dez frases inglesas reais pelo provedor: primeira chamada **3,14 s**, seguintes **27–42 ms**. Exemplos: “Pode me ajudar?”, “Fique de olho nele.”, “Só estou brincando.”, “Não baixe a guarda.”. Ainda há limitações linguísticas: “cem ouros” e “Não no meu turno.” podem ser menos naturais ou perder nuances. Relatório: `logs/translation-en-argos-final.json`, com conexões externas bloqueadas.
+- Memória do processo de avaliação do tradutor: **479 MB residentes**, pico de 505 MB, **1,67 GB comprometidos** no Windows. Não é consumo de VRAM; Argos e seu separador de sentenças foram configurados para CPU. O processo inclui Python, Qt importado e bibliotecas nativas; os valores não representam apenas o arquivo de pesos nem um limite fixo.
+- Integração real **OCR Latinos → agrupamento → Argos → encaixe da sobreposição** passou nas quatro imagens de teste inglesas, incluindo uma fala em duas linhas. As quebras visuais são convertidas em espaços somente na entrada inglesa do Argos, evitando que o modelo traduza cada linha como parágrafo independente; a coluna Original preserva as quebras. “Could you give me a hand\nwith this locked door?” virou “Pode me ajudar com essa porta trancada?”.
+- Essa integração usou **0,98 GB de RAM residente**, pico de 0,985 GB e **2,33 GB comprometidos**. OCR: 121–275 ms; tradução carregada: 33–55 ms; primeira tradução: 1,14 s, com as bibliotecas do OCR já importadas. São números do processo de teste com fontes de demonstração, sem captura ao vivo ou medição de FPS. Relatório: `logs/english-argos-pipeline.json`.
+- TranslateGemma 4B em Equilibrado foi comparado: aproximadamente 1,1 GB de VRAM e 0,69–1,22 s por frase carregada, mas mudou “Don't let your guard down” para “Não se deixe enganar.”. Não foi escolhido para o inglês. Relatório: `logs/translation-en-light.json`.
+- **157 testes passaram**, incluindo carregamento inglês sem arquivos japoneses, troca de origem, cache separado, escolhas de idioma, cancelamento e preservação das linhas originais. Após juntar as quebras na entrada inglesa, os seis testes Argos e a integração real foram repetidos e passaram.
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.argos_evaluation --source-language en
+```
+
+## Inglês → PT-BR, diálogo e velocidade — avaliação anterior de 10 de outubro de 2026
+
+- Pesos ausentes do Qwen3 8B repostos pelo Ollama (cerca de 5,2 GB). Nesta avaliação, a configuração usou `source_language=en`, `ocr_language=latin`, `ollama_model=qwen3:8b` e `resource_mode=normal`; depois foi substituída pelo Argos conforme a seção acima. Área, escala 100%, confiança 83%, intervalos e demais ajustes foram preservados. O aplicativo continua usando somente tradução local, sem fallback remoto.
+- O prompt pede PT-BR natural e preservação dos participantes da ação. Termos japoneses do glossário entram somente quando presentes na frase; exemplos de partículas distinguem “veio ver o professor” de “o professor veio”. Inglês inclui o sentido monetário de `gold`. Menus exatos ainda evitam geração; falas completas passam pelo modelo real. O modelo fica carregado por até 15 minutos após o último pedido.
+- Dez frases inglesas avaliadas pelo mesmo `OllamaProvider` nos modos Equilibrado e Máxima rapidez. Respostas iguais nos dois modos: `Could you give me a hand?` → “Você poderia me ajudar?”, `I'm just pulling your leg.` → “Estou só brincando com você.” e `This sword costs one hundred gold.` → “Esta espada custa cem moedas de ouro.” As saídas ainda podem ser menos naturais, como “Mantenha os olhos nele.” para `Keep an eye on him.`.
+
+| Medida de tradução | Equilibrado | Máxima rapidez |
+|---|---:|---:|
+| Mediana, excluindo a primeira chamada de cada sequência | 3.408 ms | 221 ms |
+| Faixa dessas nove chamadas | 2.928–4.481 ms | 162–324 ms |
+| Memória de GPU informada pelo Ollama | 1,62 GB | 5,58 GB |
+
+O ganho mediano foi de aproximadamente **15,4×**, com Qwen3 8B em uma RTX 4060 Ti de 8 GB. Não inclui captura, OCR, espera de estabilização ou carregamento. A primeira chamada após trocar o modo levou 66,7 s na comparação e 81,9 s no primeiro teste de integração; manter os pesos carregados evita repetir essa etapa em pausas curtas. Maior uso de GPU pode disputar recursos com o jogo. Registros: `logs/translation-en-balanced.json` e `logs/translation-en-fast.json`.
+
+- Inglês em duas linhas agora usa o agrupamento conservador existente antes de chegar ao tradutor: alinhamento, proximidade, largura e pontuação final. O ponto final ASCII também é reconhecido. Menus curtos e frases já completas ficam independentes. Isso reduz duas chamadas a uma para as continuações reconhecidas; não cobre qualquer layout ou parágrafo de três ou mais linhas.
+- Teste real offline **PaddleOCR Latinos → agrupamento → Qwen → `fit_text`**: quatro imagens de teste com Segoe UI, três frases simples e uma quebrada em duas linhas, todas reconhecidas exatamente acima de 97,5% de confiança. `Could you give me a hand\nwith this locked door?` virou uma única tradução: “Você poderia me ajudar com essa porta trancada?”. OCR de 154–335 ms e tradução de 217–487 ms, com modelo carregado; quatro encaixes aprovados. Relatório em `logs/english-pipeline.json`. São imagens de teste, não prints de um jogo inglês; conexões externas foram bloqueadas durante essa integração.
+- Os sete prints japoneses passaram novamente por OCR → Qwen → `fit_text`, mantendo transcrições exatas e encaixe. O professor agora saiu como “Você veio novamente ver o professor Medarot?”, Densuke Land ficou preservado e `中学校` virou ensino fundamental II. Ainda há erros de nuance: uma execução inseriu “sua escola” onde o original diz “esta escola”; `ちょっとみせてごらん` sem espaços continua virando “Dá uma olhada aqui.”. As saudações podem ganhar uma pergunta implícita. Isso é melhora nos casos observados, não aprovação geral da tradução japonesa. Relatórios: `logs/translation-ja-final.json` e `logs/dialogue-qwen-pipeline.json`; chamadas da integração variaram de 0,12 a 3,52 s.
+- O botão **Testar tradução** usa a frase inglesa quando a origem local é inglês, exibe o original efetivamente enviado e avisa quando o resultado pertence a outra origem/modelo. **155 testes passaram**, incluindo agrupamento inglês, menus independentes, glossário sem termos alheios, diagnóstico inglês e descarte de resultados de configurações anteriores. O jogo ao vivo e o impacto no FPS não foram medidos nesta rodada.
+
+Para repetir, sem alterar as configurações salvas:
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation --source-language en --model qwen3:8b --resource-mode normal --output logs/translation-en-fast.json
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation --source-language en --model qwen3:8b --resource-mode balanced --output logs/translation-en-balanced.json
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation --source-language ja --model qwen3:8b --resource-mode normal --output logs/translation-ja-final.json
+```
+
+## Prints reais de diálogo — 9 de outubro de 2026
+
+- Nove PNGs da pasta `prints teste` foram comparados em 100% e 50%, com os modelos Meiki reais e conexões externas bloqueadas. Registros em `logs/dialogue-baseline.json` e `logs/dialogue-after.json`; as variantes de recorte, interpolação e margem estão nos demais arquivos `logs/dialogue-*.json`.
+- Causa reproduzida: o detector cortava traços no limite da caixa; mudar apenas a confiança não corrigia o texto. A integração agora dá margem de 10% a caixas com texto ampliado (>32 px) tocando o limite, com coordenadas limitadas à imagem. Fontes menores preservam o caminho anterior, pois dar margem degradou saudações corretas a 50%. Texto claro ampliado é binarizado antes da redução, corrigindo `ケ` sem substituir nomes por frases fixas. A imagem original não é alterada.
+
+| Print novo | Leitura com escala 100% | Confiança |
+|---|---|---|
+| `224407.png` | `おにい様どちらへ?` | 87,72% |
+| `224423.png` | `すこしこの中学校をのぞいていくよ` | 88,19% |
+| `224515.png` | `こんにちはー` | 88,18% |
+| `224524.png` | `やあこんにちは` | 87,87% |
+| `224636.png` | `ここがデンスケランドかぁ` | 90,53% |
+
+Os nomes abreviados na tabela são os sufixos de `Captura de tela 2026-10-09 ...`. Essas cinco falas passaram pelo filtro local de 83%. O reconhecimento da imagem inteira levou aproximadamente 132–283 ms nessa execução; os tempos não incluem captura, carga inicial ou tradução e não são uma medição de desempenho durante o jogo.
+
+- `pixel fodido.png` continua correto em 100%: `ここがデンスケランドかあ`, 90,39%. `pixel tela fodida.png` continua correto em 50%: `またメダロットはかせにあいにきたのかい?`, 86,31%; em 100% ainda erra parte da frase. O menu verde `224505.png` continua falhando em texto estilizado de baixo contraste. No menu HD antigo, os rótulos Medarot G e Álbum seguem corretos; Navi em 100% fica em 82,86%, abaixo do filtro de 83% nesse enquadramento, enquanto em 50% chega a 84,73%. Não foi baixado modelo nem alterada a configuração para esconder esses limites.
+- Teste real OCR → filtro → Ollama TranslateGemma 4B → `fit_text`: sete transcrições verificadas por igualdade, sete respostas não vazias e sete traduções com espaço nas caixas. Resultado em `logs/dialogue-pipeline.json`. Isso verifica reconhecimento e encaixe, **não aprovação da qualidade linguística**: `中学校` virou “escola primária”, e a fala do professor Medarot virou “E o Medaロット também veio visitar?”. As demais respostas também podem perder nuances ou deformar nomes. A primeira carga levou cerca de 23 s; com o modelo carregado, as chamadas finais levaram aproximadamente 0,73–1,99 s, sem medir captura ou espera da interface.
+- A comparação com Qwen 8B não iniciou: o serviço retornou HTTP 500 porque o arquivo GGUF indicado no manifesto está ausente. Não foi feito download nem troca automática de provedor/modelo. O serviço existente foi iniciado no loopback, com cloud desabilitado; a avaliação bloqueou conexões externas.
+- **152 testes passaram**, incluindo um teste de caixas cortadas, texto claro/escuro, orientação vertical, limites da imagem, preservação de fontes pequenas e da imagem original. As caixas traduzidas foram verificadas pelo cálculo de layout; o jogo ao vivo não foi retestado nesta rodada.
+
+Para repetir o OCR de um dos prints, com o filtro atual:
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.pixel_evaluation 'prints teste/Captura de tela 2026-10-09 224407.png' --models japan_game --scale 100 --confidence 83
+```
+
+## Abertura e retomada da área
+
+### Fala reconhecida sem tradução — TranslateGemma local
+
+- A transcrição `ちょっと みせてごらん` chegou ao Argos, mas a etapa japonês → inglês retornou vazia. Remover espaços também retornou vazio; inserir pontuação mudou o resultado para “Let's go.”, alterando o sentido. Não é um bloqueio de captura ou uma espera da interface. O índice oficial ainda oferece o pacote japonês → inglês 1.1: https://raw.githubusercontent.com/argosopentech/argospm-index/main/index.json.
+- O usuário escolheu testar outro modelo offline e autorizou o download de cerca de 3,3 GB. O manifesto do TranslateGemma existia, mas seu blob principal estava ausente. `ollama pull translategemma:4b` repôs os pesos e verificou SHA-256. Serviço somente em 127.0.0.1, cloud desabilitado; nenhum texto/imagem enviado a um tradutor remoto.
+- Teste local da transcrição: com espaços, “Por favor, mostre-me.” em 6,19 s incluindo carga; sem espaços, “Dê uma olhada, por favor.” em 1,01 s com modelo carregado. A segunda formulação muda a nuance/perspectiva da fala: a resposta não vazia não garante fidelidade da tradução.
+- Smoke nativo de **uma frase desenhada na demonstração**, sem usar o PNG original do jogo: `windows_smoke --local --model translategemma:4b --ocr-language japan_game --ocr-scale 100 --confidence 83 --resource-mode balanced --interval-ms 300 --stable-ms 150 --phrase 'ちょっと みせてごらん'` passou. Captura MSS e OCR Meiki reais reconheceram `ちょっとみせてごらん`; Ollama respondeu em 986 ms e a sobreposição ficou visível, com pixels desenhados. Total registrado 1,27 s. Não valida a fonte pixelada da imagem anexada, que não está salva na pasta de prints.
+- TranslateGemma ativado explicitamente nas configurações locais, origem japonesa, preservando área, OCR e demais ajustes. Glossário de menus/Medarot compartilhado com Ollama para evitar regressão nos nomes e chamadas desnecessárias. **151 testes passaram**. Argos agora interrompe a cadeia quando a primeira etapa retorna vazio e informa que o modelo offline falhou; não há fallback para API paga ou Google.
+
+- Imports medidos em 288 ms, criação/apresentação do painel em 237 ms e seletor em 108 ms. Carga isolada do MeikiOCR em 1.007 ms. Esses números vêm de processos de teste; não medem uma primeira abertura após reiniciar o Windows.
+- Atalhos da pasta e da área de trabalho atualizados para `pythonw -m gamelens`, dispensando PowerShell na abertura. Teste nativo: janela principal em **664 ms**, demo em **473 ms**. Cada teste fechou somente seus próprios processos.
+- MeikiOCR prepara no mesmo worker depois que o painel aparece; nenhum frame é capturado antes de Start/seleção. Start reaproveita o worker/modelo. A última região fica no arquivo de configurações e é restaurada sem iniciar captura. Ollama, quando selecionado, inicia seu serviço em segundo plano; Argos/Google/OpenAI não o iniciam.
+- **147 testes offline passaram**, incluindo pré-carga sem captura, worker único, persistência com coordenadas negativas, retomada sem execução automática, preservação da configuração e falha do helper Ollama. Os tempos medidos de abertura não incluem a primeira tradução Argos, que ainda carrega seus modelos quando usada.
+
+## OCR de jogos e CPU — atualização
+
+### Confirmação da seleção
+
+- A primeira captura é entregue à prévia antes do carregamento/leitura OCR. A prévia é descartada se a sessão tiver sido pausada, parada ou a área alterada; o worker não captura durante a preparação sem Start.
+- **148 testes offline passaram**, incluindo prévia durante carregamento e reconhecimento bloqueados, além do descarte de captura antiga após Stop.
+- Teste nativo `windows_smoke --select --selection-only --ocr-language japan_game --ocr-scale 50 --resource-mode balanced`: **34,14 ms** entre soltar o arrasto e receber a prévia, antes do resultado OCR. O smoke completo com escala 100% também passou, com prévia em 34,13 ms e tradução OFF. Esses tempos não medem a primeira tradução.
+- O smoke completo com escala 50% confirmou a prévia em 35,17 ms, mas expirou na fase 6: o menu de demonstração produziu um bloco quando o teste esperava pelo menos três. A entrega da seleção passou; a leitura desse menu a 50% permanece limitada. A escala local foi preservada porque os prints pixelados exigem ajustes diferentes.
+
+### Nomes de Medarot no Argos
+
+- Teste local com o texto correto: `メダロット` e `メダアルバム` falharam com `argos_response`; G virou “Medalot G.”, 2 virou “Medallot2” e 弐CORE perdeu “Core”. A falha existe na tradução mesmo com OCR correto.
+- Glossário existente ampliado para os títulos Medarot 1–5/G/Navi/2 Core e rótulos desta coletânea. Conferência dos títulos: https://www.medarotsha.jp/classics_plus/. Teste local posterior retornou Medarot, Medarot G, Medarot Navi, Medarot 2, Medarot 2 Core, Tempo de jogo, Manual de instruções e Álbum de Medarots em 0,35 s para o processo inteiro, sem carregar os modelos Argos.
+- **149 testes passaram**. O teste novo verifica todos os termos por ID e falha se tentar carregar o modelo.
+- PNG fornecido em `prints teste/Captura de tela 2026-10-07 200651.png`, recorte inicial x=13, y=2, w=1906, h=1077: a 50%, G foi lido corretamente com 83,25% e descartado pelo filtro de 85%; Navi saiu com caractere errado. A 100%, G atingiu 85,84%, Navi 88,02%, Álbum 93,71%, todos corretos. Três leituras, incluindo alteração de um pixel do fundo: OCR em 354–400 ms.
+- Durante o trabalho a área foi reselecionada para x=13, y=0, w=1906, h=1079. Com 100%, Navi caiu para 84,00%, ainda correto; G ficou em 91,20% e Álbum em 94,02%. O filtro local foi ajustado para 83% e a escala para 100%, preservando a nova área. Teste OCR → filtro → Argos nesse recorte confirmou os três nomes e suas traduções, em 347,86 ms de OCR, com rede bloqueada. A confiança menor também admite “SHLOCTGAME”, uma leitura errada do cabeçalho inglês; não resolve toda a tela.
+- Os logotipos grandes não foram lidos corretamente pelo Meiki nas duas escalas. Paddle maior precisão também falhou nos títulos desenhados; primeira leitura do recorte esquerdo levou 6,67 s. Não foi colocado como fallback, pois não resolveu a leitura e aumentaria o custo de CPU. O ajuste de escala resolve os títulos em texto normal, sem prometer leitura dos logotipos.
+
+Integrado MeikiOCR 0.3.5, ONNX Runtime 1.30.0, somente CPU, duas threads no modo Equilibrado, uma thread entre operações e espera ativa desabilitada. Modelos baixados para `.models/meiki`; inferência e testes de prints bloquearam conexões de rede. Nenhuma imagem foi enviada. A instalação separada `--no-deps` evita conflito entre variantes de OpenCV.
+
+- Print amarelo inteiro, escala 50%: `またメダロットはかせにあいにきたのかい?`, confiança 86,3%, 105–123 ms. Paddle server na mesma fala recortada: aproximadamente 1,23 s, nome incorreto, confiança 72,6%. As imagens/recortes diferem; estes números não são uma comparação controlada de latência total.
+- Print verde inteiro, escala 100%: `ここがデンスケランドかあ`, confiança 90,7%, 118–132 ms. Rótulos periféricos START/SELECT ainda foram lidos incorretamente e rejeitados pelo filtro 85%.
+- Escala importa: 50% na fala ampliada corrigiu caracteres; 100% foi melhor no print verde. Alguns outros recortes continuaram errando; não há garantia de leitura exata em qualquer jogo. O novo print do menu Puyo enviado no chat não estava disponível como arquivo local e não foi testado automaticamente.
+- Paddle foi separado em detecção e reconhecimento usando os módulos existentes. Cache limitado a 128 hashes de recortes exatos, sem guardar imagens nesse cache. Fundo alterado fora das caixas não repete reconhecimento; texto novo continua detectado. No recorte amarelo, 1.232 ms na primeira leitura e 43–48 ms nas repetições, incluindo mudança de um pixel fora do texto. Nenhuma correção por dicionário dos nomes foi adicionada.
+- **144 testes offline passaram**, incluindo escala, coordenadas negativas, filtros, limites de threads CPU, cache, texto novo e invalidação de trabalho após ajuste. Os smokes nativos com MSS/Paddle/Argos/overlay e MSS/Meiki/Argos/overlay reais passaram. No smoke Meiki, OCR com texto levou 74–124 ms; imagens idênticas tiveram zero nova inferência. Troca/remoção, letra por letra, menus, cache e Pause/Start/Stop foram exercitados. A primeira tradução Argos levou 3,29 s por carregar os modelos; demais pedidos, até 95 ms.
+
+Configuração local: MeikiOCR, escala 50%, Equilibrado, confiança 85%; Argos mantido. O modelo possui limites de 48 caracteres por linha e 64 caixas. Não foi medido impacto no FPS do jogo real.
+
+## Prints pixelados — comparação anterior com Paddle
 
 Testados dois prints locais fornecidos pelo usuário: texto branco sobre fundo verde e texto marrom sobre fundo amarelo. Esses arquivos não são publicados no repositório. O Argos permaneceu selecionado; nenhuma imagem foi enviada a serviços de OCR.
 

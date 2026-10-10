@@ -92,7 +92,7 @@ def infer_wrapped_dialogue(detections):
             b = ordered[index+1]
             # ponytail: pontuação/alinhamento inferem quebra; use regiões marcadas para diálogos ambíguos.
             if (a.region == b.region and len(a.text) >= 10 and len(b.text) >= 5
-                    and a.text[-1] not in '。！？?!' and b.text[-1] in '。！？?!'
+                    and a.text[-1] not in '。！？?!.' and b.text[-1] in '。！？?!.'
                     and a.rect.w > a.rect.h*4 and b.rect.w > b.rect.h*3
                     and abs(a.rect.x-b.rect.x) < a.rect.h*.4
                     and 0 <= b.rect.y-a.rect.y-a.rect.h <= a.rect.h*.55):

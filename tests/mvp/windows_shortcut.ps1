@@ -7,12 +7,13 @@ $shortcutPath = Join-Path $projectRoot $name
 if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'Execute criar-atalhos.ps1 primeiro.' }
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-if ($shortcut.TargetPath -ne (Join-Path $PSHOME 'powershell.exe')) { throw 'Launcher incorreto.' }
-$expectedArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $projectRoot 'start.ps1') + '" -Atalho' + $(if ($Demo) { ' -Demo' } else { '' })
+if ($shortcut.TargetPath -ne (Join-Path $projectRoot '.venv\Scripts\pythonw.exe')) { throw 'Launcher incorreto.' }
+$expectedArgs = if ($Demo) { '-m gamelens.mvp_demo' } else { '-m gamelens' }
 if ($shortcut.Arguments -ne $expectedArgs) { throw 'Argumentos incorretos.' }
 if ($shortcut.WorkingDirectory -ne $projectRoot) { throw 'Pasta inicial incorreta.' }
 if ($shortcut.IconLocation -ne ((Join-Path $projectRoot 'assets\yomilens.ico') + ',0')) { throw 'Icone incorreto.' }
-$started = Start-Process -FilePath $shortcutPath -WindowStyle Normal -PassThru
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$started = Start-Process -FilePath $shortcutPath -WindowStyle Hidden -PassThru
 $ownedIds = @($started.Id)
 try {
     $deadline = (Get-Date).AddSeconds(15)
@@ -33,7 +34,7 @@ try {
         if (-not $window) { Start-Sleep -Milliseconds 100 }
     } until ($window -or (Get-Date) -gt $deadline)
     if (-not $window) { throw 'O atalho nao abriu a janela do YomiLens.' }
-    Write-Output "PASS: $name abriu uma janela usando pythonw, sem terminal."
+    Write-Output "PASS: $name abriu uma janela usando pythonw, sem terminal, em $($watch.ElapsedMilliseconds) ms."
 } finally {
     foreach ($ownedId in $ownedIds) {
         $process = Get-Process -Id $ownedId -ErrorAction SilentlyContinue

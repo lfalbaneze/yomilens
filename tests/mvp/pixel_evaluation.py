@@ -18,8 +18,9 @@ def main():
     parser.add_argument('--models', nargs='+', choices=OCR_LANGUAGES,
                         default=['japan', 'japan_quality'])
     parser.add_argument('--confidence', type=int, default=85)
+    parser.add_argument('--scale', type=int, default=100)
     args = parser.parse_args()
-    if not args.image.is_file() or not 0 <= args.confidence <= 100:
+    if not args.image.is_file() or not 0 <= args.confidence <= 100 or not 25 <= args.scale <= 200:
         parser.error('Informe uma imagem existente e confiança entre 0 e 100.')
     image = cv2.imdecode(np.fromfile(args.image, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
@@ -36,12 +37,17 @@ def main():
     sys.addaudithook(offline)
     sys.stdout.reconfigure(encoding='utf-8')
     for language in args.models:
-        ocr = LocalOCR(language, cpu_threads=2)
-        for run in range(2):
+        ocr = LocalOCR(language, cpu_threads=2, scale_percent=args.scale)
+        # A terceira leitura altera só um pixel fora do texto, como um fundo animado.
+        for run in range(3):
+            if run == 2:
+                image = image.copy()
+                image[0, 0] ^= 1
             started = time.perf_counter()
             detections = ocr.recognize(image, Rect(x, y, w, h), confidence=0)
             print(json.dumps({
                 'model': language, 'run': run+1,
+                'background_changed': run == 2,
                 'ocr_ms': round((time.perf_counter()-started)*1000, 2),
                 'detections': [{'text': d.text, 'confidence': d.confidence,
                                 'accepted': d.confidence*100 >= args.confidence}

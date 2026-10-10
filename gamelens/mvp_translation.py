@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from PySide6.QtCore import QObject, Signal, QTimer
-from .core import Tracker, TranslationCache, Job, group_dialogue
+from .core import Tracker, TranslationCache, Job, group_dialogue, infer_wrapped_dialogue
 from .translator import OpenAIProvider, TranslationError, TranslationResult, validate_response
 from .usage import UsageBudget
 from .ollama_translation import OllamaProvider, SOURCE_LANGUAGES
@@ -18,6 +18,7 @@ from .argos_translation import ArgosProvider
 logger = logging.getLogger('gamelens.mvp')
 MISSING_KEY = 'Tradução indisponível — configure uma API key.'
 TEST_PHRASE = 'こんにちは、旅人。村へようこそ。'
+TEST_PHRASE_EN = 'Hello, traveler. Welcome to the village.'
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,7 @@ class TranslationSession(QObject):
         self.thread = None
         self.extra_thread = None
         self.last_attempt = 'Nenhuma tentativa nesta abertura.'
-        self.test_result = {'state': 'Não executado', 'translation': '', 'provider': '', 'model': '', 'elapsed': None, 'usage': {}}
+        self.test_result = {'state': 'Não executado', 'original': '', 'source': '', 'translation': '', 'provider': '', 'model': '', 'elapsed': None, 'usage': {}}
         self.completed.connect(self.complete)
         self.timer = QTimer(self)
         self.timer.setInterval(50)
@@ -105,10 +106,11 @@ class TranslationSession(QObject):
     def test_translation(self):
         if self.shutdown.is_set() or self.active_batch is not None:
             return False
-        self.test_result = {'state': 'Em andamento', 'translation': '', 'provider': self.options.provider, 'model': self.options.translation_model, 'elapsed': None, 'usage': {}}
-        job = Job(uuid.uuid4().hex, uuid.uuid4().hex, 0, TEST_PHRASE, (), 'test')
-        # A frase deste botão é sempre japonesa, independentemente da origem selecionada para o jogo.
-        options = replace(self.options, source_language='ja')
+        source = 'en' if self.options.source == 'en' else 'ja'
+        original = TEST_PHRASE_EN if source == 'en' else TEST_PHRASE
+        self.test_result = {'state': 'Em andamento', 'original': original, 'source': source, 'translation': '', 'provider': self.options.provider, 'model': self.options.translation_model, 'elapsed': None, 'usage': {}}
+        job = Job(uuid.uuid4().hex, uuid.uuid4().hex, 0, original, (), 'test')
+        options = replace(self.options, source_language=source)
         batch = TranslationBatch((job,), (job,), {}, options, self.provider, threading.Event(), diagnostic=True)
         return self.submit(batch)
 
@@ -123,7 +125,7 @@ class TranslationSession(QObject):
         if not self.options.translation_enabled:
             return 'Tradução OFF — captura e OCR continuam funcionando.'
         if self.options.provider == 'argos':
-            return self.warning or 'Argos ON — japonês → português brasileiro, offline neste PC.'
+            return self.warning or f'Argos ON — {SOURCE_LANGUAGES[self.options.source][0]} → português brasileiro, offline neste PC.'
         if self.options.provider == 'ollama':
             return self.warning or f'Tradução local ON — {SOURCE_LANGUAGES[self.options.source][0]} → pt-BR. Sem chave, sem API paga, sem fallback.'
         if self.options.provider == 'google':
@@ -189,6 +191,8 @@ class TranslationSession(QObject):
             # Uma linha isolada de menu não vira diálogo só por conter kana.
             detections = [replace(d, dialogue=False) if d.dialogue and '\n' not in d.text
                           and d.rect not in explicit_dialogue else d for d in detections]
+        elif self.options.source == 'en':
+            detections = infer_wrapped_dialogue(detections)
         now = self.clock()
         revisions = {b.id: b.revision for b in self.blocks}
         self.tracker.update(detections, now, snapshot=True)
@@ -291,6 +295,7 @@ class TranslationSession(QObject):
             if batch.provider is self.provider and not batch.cancel.is_set():
                 self.warning = getattr(self.provider, 'availability', '') if getattr(self.provider, 'disabled', False) else message
             self.test_result = {'state': outcome, 'translation': result[batch.requests[0].block] if result is not None and not message else '',
+                                'original': batch.requests[0].text, 'source': batch.options.source_language,
                                 'provider': batch.options.provider, 'model': batch.options.translation_model, 'elapsed': elapsed, 'usage': usage}
             logger.info('TRANSLATION_TEST_RESULT provider=%s model=%s elapsed_ms=%.2f success=%s', batch.options.provider, batch.options.translation_model, elapsed, int(not message))
             self.changed.emit()

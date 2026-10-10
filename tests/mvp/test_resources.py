@@ -13,7 +13,7 @@ from tests.mvp.test_ollama import INFO, job, reply
 
 
 @pytest.mark.parametrize('mode,threads,gpu,delay,interval,ocr_ms', [
-    ('normal', 10, None, 1, 1, 2000), ('balanced', 2, 8, 1, 1, 2000),
+    ('normal', 4, None, 1, 1, 2000), ('balanced', 2, 8, 1, 1, 2000),
     ('video', 2, 0, 2, 1, 2000), ('balanced', 2, 8, .3, .3, 200),
     ('balanced', 2, 8, 1, .3, 2000)])
 def test_resource_modes_reach_workers_and_preserve_model(monkeypatch, tmp_path, mode, threads, gpu, delay, interval, ocr_ms):
@@ -26,13 +26,14 @@ def test_resource_modes_reach_workers_and_preserve_model(monkeypatch, tmp_path, 
     assert dialog.options() == MVPOptions()
     dialog.close()
     calls = []
-    monkeypatch.setitem(__import__('sys').modules, 'paddleocr', SimpleNamespace(PaddleOCR=lambda **kw: calls.append(kw)))
+    monkeypatch.setitem(__import__('sys').modules, 'paddleocr', SimpleNamespace(
+        TextDetection=lambda **kw: calls.append(kw), TextRecognition=lambda **kw: calls.append(kw)))
     LocalOCR(cpu_threads=threads)
     assert calls[-1]['cpu_threads'] == threads
-    assert calls[-1]['text_recognition_model_name'] == 'japan_PP-OCRv3_mobile_rec'
-    assert calls[-1]['text_det_limit_side_len'] == 960
-    assert calls[-1]['text_det_limit_type'] == 'max'
-    assert calls[-1]['text_rec_score_thresh'] == 0
+    assert calls[-1]['model_name'] == 'japan_PP-OCRv3_mobile_rec'
+    assert calls[-2]['limit_side_len'] == 960
+    assert calls[-2]['limit_type'] == 'max'
+    assert calls[-1]['mkldnn_cache_capacity'] == 3
     class Capture:
         def __enter__(self): return self
         def __exit__(self, *args): pass
@@ -62,6 +63,7 @@ def test_resource_modes_reach_workers_and_preserve_model(monkeypatch, tmp_path, 
 
 def test_resource_mode_change_invalidates_old_work_and_keeps_cache(monkeypatch, tmp_path):
     monkeypatch.setattr('gamelens.mvp_ui.exclude', lambda *_: None)
+    MVPOptions(resource_mode='normal').save(tmp_path/'settings.json')
     window = MVPWindow(settings_path=tmp_path/'settings.json')
     try:
         old_generation = window.session.generation

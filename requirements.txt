@@ -30,6 +30,7 @@ modelscope-hub==0.4.5
 mss==10.2.0
 networkx==3.7
 numpy==2.2.6
+onnxruntime==1.30.0
 opencv-contrib-python==4.10.0.84
 opt-einsum==3.3.0
 packaging==26.3

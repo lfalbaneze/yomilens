@@ -2,7 +2,7 @@
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
-O OCR padrão **Japonês — leve** usa `PP-OCRv3_mobile_det` + `japan_PP-OCRv3_mobile_rec`, locais e sem LLM. O reconhecedor pesado continua disponível em **Japonês — maior precisão (mais lento)**. A detecção limita o maior lado a 960 pixels; o reconhecimento lê os recortes da imagem original. Os modelos instalados são reutilizados e a sondagem de conectividade aos servidores de modelos foi desativada; um modelo ainda não instalado precisa de download. **Nesta máquina, a tradução está configurada para Argos offline.**
+**Nesta máquina, inglês → PT-BR usa Argos direto na CPU, OCR Latinos e desempenho Equilibrado. Nenhum modelo Ollama precisa ficar carregado.** Para usar o ajuste japonês descrito abaixo, escolha Ollama local/Qwen3 8B, **Japonês — jogos / pixelado (MeikiOCR)** no OCR e **Japonês** na origem local. O [MeikiOCR](https://github.com/rtr46/meikiocr) foi treinado para texto japonês de jogos e usa ONNX na CPU, com threads limitadas pelo modo de desempenho e sem espera ativa. Nos caminhos Paddle, recortes com pixels idênticos reutilizam o reconhecimento mesmo quando o fundo muda; a detecção continua procurando texto novo.
 
 A confiança mínima padrão é 65%; a tela avisa quando o filtro esconde todos os textos. Traduções junto às bordas podem se expandir e se reposicionar dentro da seleção; se não houver espaço legível sem colisão, o aviso e a tabela continuam disponíveis. Um controle `/no_think` ou `/think` isolado no final da resposta é removido; respostas vazias, tags de raciocínio e controles no meio do texto continuam recusados. Reinicie o aplicativo para carregar as correções. Fontes pixeladas precisam ser verificadas no jogo; o modelo leve pode reconhecer menos detalhes que o pesado.
 
@@ -10,17 +10,55 @@ Implementa **captura de uma única região → PaddleOCR multilíngue local → 
 
 Abra **Configurações → Idioma / grupo do OCR** e escolha o grupo do jogo: japonês; chinês/japonês/inglês; latinos (inglês, espanhol, francês, alemão, português etc.); coreano; russo/ucraniano; outros cirílicos; árabe/persa/urdu; hindi/nepalês; tailandês; grego; tâmil; telugu; georgiano. **A seleção do modelo OCR é manual**. No Ollama, selecione também **Idioma de origem local**: não há detecção automática implementada. Japonês → português brasileiro foi exercitado com o modelo real; outros pares ainda precisam de validação. OpenAI continua pedindo identificação da origem por bloco. A cobertura depende dos modelos oficiais instalados e não garante literalmente qualquer idioma, fonte ou texto misto. Consulte a [cobertura multilíngue oficial do PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
 
+## Inglês, japonês e velocidade
+
+Em **Configurações**, inglês usa **Idioma / grupo do OCR → Latinos** e **Origem da tradução local → Inglês**. O botão **Testar tradução** acompanha a origem inglesa ou japonesa e mostra a frase realmente enviada. Argos oferece essas duas origens; as demais ficam disponíveis no Ollama.
+
+O caminho inglês do Argos carrega somente o pacote inglês → português brasileiro já instalado. No teste, o processo do tradutor ficou em aproximadamente **480 MB de RAM residente**, com dez traduções de **27–42 ms** após a primeira carga de 3,14 s. Com OCR, agrupamento e cálculo da sobreposição, o processo de teste chegou a **0,98 GB residentes** (2,33 GB de memória comprometida no Windows), sem GPU para a inferência. Isso não é um teto de memória nem uma medição do jogo ao vivo. Frases como “Só estou brincando.” e “Não baixe a guarda.” ficaram coerentes; termos e expressões ainda podem perder nuances.
+
+Continuações inglesas em duas linhas longas, próximas e alinhadas, com pontuação no final, são agrupadas antes da tradução. Isso preserva a frase e reduz dois pedidos a um; menus curtos e frases já completas continuam separados. Textos sem essas pistas ainda podem ficar divididos.
+
+O prompt local agora pede diálogo natural em PT-BR, preserva quem faz cada ação e usa somente os termos do glossário presentes na frase japonesa. Os testes corrigiram o professor Medarot, Densuke Land e o tipo de escola. O modelo ainda pode errar: `ちょっとみせてごらん`, sem espaços, continua invertendo “mostre” para “olhe”. O glossário não substitui falas completas por respostas prontas.
+
+A comparação anterior do Qwen na RTX 4060 Ti mostrou mediana de 3,41 s em Equilibrado contra 0,22 s em Máxima rapidez, mas este último ocupou aproximadamente 5,6 GB de VRAM. Por esse custo, o inglês agora usa Argos. Se Ollama for escolhido, seus pesos são liberados após **dois minutos** sem novos pedidos, em vez de quinze; a próxima tradução pode exigir recarga. O cache de traduções continua reaproveitando falas repetidas nesta abertura.
+
+Avaliação real, sem alterar as configurações salvas:
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.mvp.argos_evaluation --source-language en
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation --source-language en --model qwen3:8b --resource-mode normal
+.\.venv\Scripts\python.exe -m tests.mvp.local_evaluation --source-language ja --model qwen3:8b --resource-mode normal
+```
+
 ## Texto pixelado
 
-Selecione apenas o interior da caixa de diálogo e use **Japonês — maior precisão (mais lento)**. Nos dois prints fornecidos, o modelo leve confundiu muitos caracteres; o de maior precisão melhorou a leitura, mas ainda errou nomes. Não há correção automática desses nomes nem garantia de leitura exata. A confiança é uma estimativa do OCR, não uma verificação do conteúdo. A configuração local foi ajustada para 85%: leituras fracas podem não gerar tradução. Isso não elimina todo erro de alta confiança.
+Nos cinco novos prints de diálogo de 9/10, o MeikiOCR passou a ler as falas corretamente em 100%, acima do filtro local de 83%. A integração acrescenta margem quando um texto ampliado encosta no limite da caixa e binariza texto claro ampliado antes de reduzir para os 32 pixels do reconhecedor. Isso corrigiu `様`, `学`, o prolongamento de `こんにちはー` e `デンスケランド`. A fala amarela antiga ainda lê corretamente em 50%; o menu verde de opções continua com erros. A escala permanece manual.
+
+OCR correto não garante tradução correta: no teste anterior, TranslateGemma chamou `中学校` de “escola primária” e deixou parte de Medarot em japonês. Qwen com o ajuste de diálogo corrigiu esses casos. Veja os resultados e limites em `VALIDATION.md`; reinicie o aplicativo para carregar as correções.
+
+No Argos e no Ollama, os títulos de Medarot 1–5, G, Navi e 2 Core, além de “Álbum de Medarots”, “Tempo de jogo” e “Manual de instruções”, usam o glossário local. Os títulos foram conferidos na [página oficial da coletânea](https://www.medarotsha.jp/classics_plus/). Isso evita saídas vazias ou nomes deformados pelo modelo, mas depende de o OCR ler o texto: logotipos inclinados, com contornos e imagens sobrepostas podem continuar ausentes da coluna Original.
+
+No PNG do menu HD, escala 50% deixou Medarot G abaixo do filtro de 85%. Em 100%, G e Navi foram lidos corretamente. Uma nova seleção deixou Navi em 84%, ainda abaixo do filtro anterior: o mínimo local foi ajustado para 83%. Escala 100% e confiança 83% estão salvas nesta máquina; o print pixelado amarelo ainda lê melhor em 50%. Reduzir a confiança também pode admitir outros textos errados.
+
+Use **Japonês — jogos / pixelado (MeikiOCR)**. Em **Escala da imagem para OCR**, 50% funcionou na fala amarela ampliada; 100% leu melhor o print verde. O ajuste só altera a entrada do OCR: captura, prévia e caixas mantêm as coordenadas originais. As falas completas foram lidas nos dois prints locais em aproximadamente 105–132 ms. Outros recortes e escalas ainda podem alterar caracteres; confiança alta não garante acerto. O Meiki tem limite de 48 caracteres por linha e 64 caixas, com leitura vertical ainda experimental.
+
+Instalação do OCR de jogos (já feita nesta máquina; downloads só neste preparo):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --no-deps -r requirements-ocr-games.txt
+.\.venv\Scripts\python.exe -m gamelens.models --language japan_game
+```
+
+Instale primeiro `requirements.txt`. `--no-deps` reutiliza o OpenCV existente e evita instalar outra variante de `cv2`. Durante o jogo, os três modelos são carregados apenas do cache local `.models/meiki`; não há upload da captura nem download implícito.
 
 Para repetir a comparação offline com modelos já instalados (o print não é incluído no repositório):
 
 ```powershell
 .\.venv\Scripts\python.exe -m tests.mvp.pixel_evaluation 'seu-print.png' --rect 95 755 1455 205
+.\.venv\Scripts\python.exe -m tests.mvp.pixel_evaluation 'seu-print.png' --models japan_game --scale 50
 ```
 
-`--rect` recebe x, y, largura e altura em pixels; omita para testar a imagem inteira. O relatório mostra texto bruto, confiança, aceitação pelo filtro e tempo de duas leituras. Os limites observados estão em `VALIDATION.md`.
+`--rect` recebe x, y, largura e altura em pixels; omita para testar a imagem inteira. O relatório mostra texto bruto, confiança, aceitação pelo filtro e três leituras; a última altera um pixel do fundo. Os limites observados estão em `VALIDATION.md`.
 
 ## Abrir com dois cliques
 
@@ -29,13 +67,17 @@ Nesta máquina, há atalhos com ícone próprio na área de trabalho e nesta pas
 - **YomiLens**: abre o aplicativo sem janela de terminal. Inicia/reutiliza Ollama somente quando esse provedor estiver selecionado; Google Tradutor e OpenAI não iniciam o serviço local.
 - **YomiLens - Teste japones**: abre a janela de teste, agora com um seletor de vários idiomas.
 
-Os atalhos usam o Python do ambiente `.venv` já preparado. Para recriar depois de baixar o projeto ou mover a pasta (após preparar o ambiente):
+Os atalhos abrem `pythonw` diretamente, sem passar pelo PowerShell. O painel principal abriu em 664 ms no teste desta máquina, e o demo em 473 ms; isso mede a janela, não a primeira tradução. O MeikiOCR prepara seus modelos em segundo plano depois de mostrar o painel, sem capturar a tela. A última área selecionada fica salva: depois de reabrir, **Start** retoma esse recorte; se o jogo mudou de posição ou monitor, use **Selecionar área** novamente. A captura só começa após Start ou uma nova seleção.
+
+Ao soltar o arrasto, o painel confirma a seleção e mostra a primeira captura antes do resultado OCR. A prévia apareceu em 34–35 ms no teste nativo desta máquina; o reconhecimento e a tradução continuam em segundo plano.
+
+Para recriar depois de baixar o projeto ou mover a pasta (após preparar o ambiente):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\criar-atalhos.ps1
 ```
 
-Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. O atalho principal inicia o serviço local automaticamente, sem baixar modelos nem fazer pedidos de tradução. `start.ps1` também inicia o serviço no modo local; o demo não inicia Ollama. Somente a opção OpenAI usa `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão.
+Os arquivos `.lnk` são locais e não entram no Git, pois contêm caminhos desta máquina. O script e os ícones em `assets/` estão versionados. Quando Ollama está selecionado, o aplicativo inicia o serviço local em segundo plano, sem bloquear a abertura, baixar modelos ou fazer pedidos de tradução. `start.ps1` também abre esse mesmo aplicativo; o demo não inicia Ollama. Somente a opção OpenAI usa `OPENAI_API_KEY` do ambiente do Windows; uma chave definida apenas em um PowerShell é herdada somente por aplicativos abertos por aquela sessão.
 
 Verificação nativa dos atalhos (abre e fecha apenas as janelas iniciadas pelo próprio teste):
 
@@ -59,9 +101,9 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 
 O ambiente `.venv` e os modelos OCR já foram preparados nesta máquina. Alternativa sem script: `.\.venv\Scripts\python.exe -m gamelens`. Não é necessário ativar o ambiente virtual.
 
-## Argos offline — opção selecionada nesta máquina
+## Argos offline — inglês direto ou japonês via inglês
 
-Argos 1.11.0 traduz **japonês → inglês → português brasileiro**, com pacotes `ja_en` 1.1 e `en_pb` 1.9. Usa CPU, int8 e duas threads; os modelos ficam carregados no worker. Não há conta, chave, envio de texto ou fallback online. A instalação baixa arquivos públicos; a tradução usa somente arquivos locais. Os menus exatos `セーブ`, `ロード` e `終了` usam um pequeno glossário (Salvar, Carregar, Sair), incluindo a confusão OCR observada `ロ一ド`. Outras frases usam os modelos reais. O cache existente reaproveita resultados, e respostas canceladas/antigas continuam descartadas.
+Argos 1.11.0 traduz **inglês → português brasileiro** diretamente com `en_pb` 1.9; para japonês, acrescenta `ja_en` 1.1 antes dessa etapa. Inglês não carrega nem exige o modelo japonês. Usa CPU, int8 e duas threads; os modelos ficam carregados no worker. Não há conta, chave, envio de texto ou fallback online. A instalação baixa arquivos públicos; a tradução usa somente arquivos locais. Os menus exatos `セーブ`, `ロード` e `終了` usam um pequeno glossário (Salvar, Carregar, Sair), incluindo a confusão OCR observada `ロ一ド`. Outras frases usam os modelos reais. O cache existente reaproveita resultados, e respostas canceladas/antigas continuam descartadas.
 
 Instalação e testes (já executados nesta máquina):
 
@@ -283,7 +325,7 @@ Em 6/10/2026, as fontes oficiais publicavam [PySide6 6.11.2](https://pypi.org/pr
 | NumPy | 2.2.6 |
 | pytest | 9.0.2 |
 
-`pip check` passou. `requirements.in` lista dependências diretas; `requirements.txt` fixa o ambiente inteiro, incluindo OpenCV/PaddleX trazidos pelo PaddleOCR. Não instale outra variante de OpenCV junto desse ambiente. Outras versões de Python não foram testadas.
+`requirements.in` lista dependências diretas; `requirements.txt` fixa o ambiente principal, incluindo ONNX e OpenCV/PaddleX. O MeikiOCR é instalado separadamente com `--no-deps`: seus metadados pedem `opencv-python-headless`, mas usamos `opencv-contrib-python`, já exigido pelo PaddleX. Por isso `pip check` pode apontar essa dependência nominal ausente; não instale ambas as variantes. A importação de `cv2`, os testes offline e os testes nativos foram verificados neste ambiente. Outras versões de Python não foram testadas.
 
 O padrão japonês usa **PP-OCRv3_mobile_det** + **japan_PP-OCRv3_mobile_rec**. Os grupos multilíngues usam **PP-OCRv5_mobile_det** + o reconhecedor oficial específico do alfabeto; georgiano usa v3. Os nomes são selecionados explicitamente e foram conferidos no PaddleOCR/PaddleX instalados. Os resultados fornecem `rec_texts`, `rec_scores` e `rec_boxes`. O painel mostra todas as caixas textuais retornadas, inclusive confiança baixa, para diagnóstico; confiança não é garantia de correção.
 
@@ -326,7 +368,7 @@ O smoke usa **MSS, PaddleOCR, janela japonesa e interface reais**, com traduçã
 .\.venv\Scripts\python.exe -m tests.mvp.windows_smoke --translate
 ```
 
-`--translate` escolhe OpenAI explicitamente e exige chave real. **`--local` usa Ollama real, sem chave ou API paga**, verificando o mesmo fluxo e cache. Os dois modos são mutuamente exclusivos. `local_evaluation` traduz seis frases japonesas usando o mesmo provedor local e imprime saídas/tempos/tokens; não certifica qualidade automaticamente. Nenhum desses testes troca o modelo para contornar falhas.
+`--translate` escolhe OpenAI explicitamente e exige chave real. **`--local` usa Ollama real, sem chave ou API paga**, verificando o mesmo fluxo e cache. Os dois modos são mutuamente exclusivos. `local_evaluation` traduz quinze frases japonesas ou dez inglesas usando o mesmo provedor local e imprime saídas/tempos/tokens; não certifica qualidade automaticamente. Nenhum desses testes troca o modelo para contornar falhas.
 
 `python -m tests.mvp.local_evaluation --photo-cases` avalia as transcrições corrigidas e os trechos das duas fotos combinados manualmente, sem executar OCR ou reconstituir texto escondido. Use `--model qwen3:8b` ou `--model translategemma:4b` para uma comparação explícita pelo mesmo provedor; não muda a configuração salva do aplicativo. Uma leitura inicial da primeira foto confundiu `なさそう` com `なきそう` e foi corrigida no relatório; consulte [VALIDATION.md](VALIDATION.md).
 
