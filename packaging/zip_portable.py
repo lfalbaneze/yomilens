@@ -11,7 +11,8 @@ def package(folder, output):
             personal = (path.relative_to(folder).parts[0].casefold() == 'data' or name.startswith('.env')
                         or name.startswith('mvp-settings.') or name.endswith('.log'))
             if path.is_file() and not personal:
-                archive.write(path, path.relative_to(folder.parent))
+                compression = zipfile.ZIP_STORED if path.parent.name == 'blobs' else zipfile.ZIP_DEFLATED
+                archive.write(path, path.relative_to(folder.parent), compress_type=compression)
 
 
 if __name__ == '__main__':

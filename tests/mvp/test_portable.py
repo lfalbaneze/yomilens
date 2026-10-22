@@ -195,6 +195,7 @@ def test_archive_contains_models_but_excludes_personal_data(tmp_path):
     archive_builder.package(folder, output)
     with zipfile.ZipFile(output) as archive:
         assert set(archive.namelist()) == {f'YomiLens/{relative}' for relative in bundled}
+        assert archive.getinfo('YomiLens/.local-ollama/models/blobs/sha256-test').compress_type == zipfile.ZIP_STORED
 
 
 def test_archive_supports_zip64_for_multi_gigabyte_models(tmp_path, monkeypatch):
