@@ -13,3 +13,8 @@ mvp-settings.json
 mvp-settings.tmp
 *.lnk
 .local-ollama/
+.venv-build/
+.uv-cache/
+build/
+dist/
+
