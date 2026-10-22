@@ -3,9 +3,10 @@ import os
 import logging
 from pathlib import Path
 from .translator import TranslationError, TranslationResult, validate_response
+from .paths import FROZEN, data_path
 
 
-MODEL_DIR = Path(__file__).resolve().parent.parent / '.models' / 'argos'
+MODEL_DIR = data_path('.models') / 'argos'
 PACKAGES = (('ja', 'en', '1.1'), ('en', 'pb', '1.9'))
 SBD_DIR = MODEL_DIR / 'data' / 'argos-translate' / 'minisbd'
 MENU_GLOSSARY = {'セーブ': 'Salvar', 'ロード': 'Carregar', '終了': 'Sair',
@@ -45,6 +46,8 @@ class ArgosProvider:
         self.source = 'ja'
 
     def load(self, source='ja'):
+        if FROZEN:
+            raise TranslationError('Este ZIP inclui OCR offline. Para tradução use Google, OpenAI ou um serviço Ollama separado; Argos está disponível na versão Python.', 'argos_models')
         required = PACKAGES if source == 'ja' else PACKAGES[1:]
         if any(not (SBD_DIR / f'{language}.onnx').is_file() for language, _, _ in required):
             raise TranslationError('Modelos Argos ausentes. Execute python -m gamelens.argos_models.', 'argos_models')
@@ -106,3 +109,4 @@ class ArgosProvider:
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             self.availability = f'Argos indisponível ({type(exc).__name__}). Confira a instalação e os modelos locais.'
             raise TranslationError(self.availability, 'argos_local') from exc
+

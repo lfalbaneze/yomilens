@@ -4,6 +4,7 @@ from collections import OrderedDict
 from hashlib import blake2b
 from pathlib import Path
 from .core import Detection, Rect, deduplicate, group_dialogue, infer_wrapped_dialogue
+from .paths import FROZEN, MODEL_ROOT, data_path, paddle_model_options
 
 
 # Cada opção usa um modelo oficial compartilhado por idiomas do mesmo alfabeto.
@@ -24,12 +25,20 @@ OCR_LANGUAGES = {
     'te': ('Telugu', 'te_PP-OCRv5_mobile_rec'),
     'ka': ('Georgiano', 'ka_PP-OCRv3_mobile_rec'),
 }
+PORTABLE_OCR_LANGUAGES = ('japan_game', 'japan', 'japan_quality', 'latin')
+if FROZEN:
+    OCR_LANGUAGES = {key: OCR_LANGUAGES[key] for key in PORTABLE_OCR_LANGUAGES}
 
 
 def game_model_paths(download=False):
     from huggingface_hub import hf_hub_download
     from meikiocr.ocr import DET_MODEL_REPO, DET_MODEL_NAME, REC_MODEL_REPO, REC_MODEL_NAME, VREC_MODEL_NAME
-    return [hf_hub_download(repo, name, cache_dir=Path(__file__).resolve().parent.parent/'.models'/'meiki',
+    if FROZEN:
+        paths = [MODEL_ROOT / 'meiki' / name for name in (DET_MODEL_NAME, REC_MODEL_NAME, VREC_MODEL_NAME)]
+        if any(not path.is_file() for path in paths):
+            raise FileNotFoundError('Modelos MeikiOCR ausentes. Extraia novamente o ZIP completo do YomiLens.')
+        return [str(path) for path in paths]
+    return [hf_hub_download(repo, name, cache_dir=MODEL_ROOT/'meiki',
                             local_files_only=not download)
             for repo, name in [(DET_MODEL_REPO, DET_MODEL_NAME), (REC_MODEL_REPO, REC_MODEL_NAME),
                                (REC_MODEL_REPO, VREC_MODEL_NAME)]]
@@ -96,7 +105,7 @@ class LocalOCR:
                 for path in game_model_paths()]
             self.game.active_provider, self.game.max_batch_size = 'CPUExecutionProvider', 1
             return
-        os.environ.setdefault('PADDLE_PDX_CACHE_HOME', str(Path(__file__).resolve().parent.parent / '.models'))
+        os.environ.setdefault('PADDLE_PDX_CACHE_HOME', str(data_path('.paddlex') if FROZEN else MODEL_ROOT))
         os.environ.setdefault('PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK', 'True')
         from paddleocr import TextDetection, TextRecognition
         from paddlex.inference.pipelines.components import CropByPolys, SortQuadBoxes
@@ -105,9 +114,11 @@ class LocalOCR:
         self.detector = TextDetection(model_name=f'{version}_mobile_det',
                                       device='cpu', cpu_threads=cpu_threads,
                                       limit_side_len=960, limit_type='max',
-                                      thresh=.3, box_thresh=.6, unclip_ratio=1.5)
+                                      thresh=.3, box_thresh=.6, unclip_ratio=1.5,
+                                      **paddle_model_options(f'{version}_mobile_det'))
         self.recognizer = TextRecognition(model_name=recognition, device='cpu',
-                                          cpu_threads=cpu_threads, mkldnn_cache_capacity=3)
+                                          cpu_threads=cpu_threads, mkldnn_cache_capacity=3,
+                                          **paddle_model_options(recognition))
         self.crop, self.sort = CropByPolys(), SortQuadBoxes()
         self.cache = OrderedDict()
 
@@ -166,3 +177,4 @@ class LocalOCR:
             if x2 > x1 and y2 > y1:
                 detections.extend(self.recognize(image[y1:y2, x1:x2], Rect(monitor.x+x1, monitor.y+y1, x2-x1, y2-y1), region.id, region.dialogue, settings.confidence))
         return group_dialogue(deduplicate(detections))
+

@@ -19,11 +19,12 @@ from .ollama_translation import LOCAL_MODELS, SOURCE_LANGUAGES
 from .ocr import OCR_LANGUAGES
 from .overlay import Overlay
 from .win32 import enable_dpi, position, exclude, user32
+from .paths import FROZEN, RESOURCE_ROOT, data_path
 
 
 def start_local_service():
     """O atalho abre o painel direto; prepara Ollama sem bloquear a janela."""
-    script = Path(__file__).resolve().parent.parent/'iniciar-ollama-local.ps1'
+    script = RESOURCE_ROOT/'iniciar-ollama-local.ps1'
     try:
         result = subprocess.run([str(Path(os.environ['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'),
                                  '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
@@ -188,7 +189,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(scroll)
         self.resize(550, 620)
         self.backend = QComboBox()
-        self.backend.addItem('Argos — offline, inglês/japonês → português brasileiro', 'argos')
+        if not FROZEN:
+            self.backend.addItem('Argos — offline, inglês/japonês → português brasileiro', 'argos')
         self.backend.addItem('Google Tradutor — internet, sem modelo local', 'google')
         self.backend.addItem('Ollama local — sem API paga', 'ollama')
         self.backend.addItem('OpenAI — API paga, seleção explícita', 'openai')
@@ -205,7 +207,7 @@ class SettingsDialog(QDialog):
             self.local_model.addItem(label, model)
         self.local_model.setCurrentIndex(self.local_model.findData(options.ollama_model))
         form.addRow('Modelo local', self.local_model)
-        form.addRow(QLabel('Somente 127.0.0.1:11434. Tamanho do download não limita VRAM.'))
+        form.addRow(QLabel(('Ollama incluído: 127.0.0.1:11435.' if FROZEN else 'Somente 127.0.0.1:11434.') + ' Tamanho do download não limita VRAM.'))
         self.source = QComboBox()
         for code, (label, _) in SOURCE_LANGUAGES.items():
             self.source.addItem(label, code)
@@ -355,7 +357,7 @@ class MVPWindow(QMainWindow):
         self.region = None
         self.selection = None
         self.session = session or OCRSession()
-        self.settings_path = Path(settings_path) if settings_path is not None else Path(__file__).resolve().parent.parent/'mvp-settings.json'
+        self.settings_path = Path(settings_path) if settings_path is not None else data_path('mvp-settings.json')
         configuration_error = ''
         try:
             self.options = MVPOptions.load(self.settings_path)
@@ -794,7 +796,7 @@ class MVPWindow(QMainWindow):
 
 
 def configure_logging():
-    folder = Path(__file__).resolve().parent.parent / 'logs'
+    folder = data_path('logs')
     folder.mkdir(exist_ok=True)
     logger = logging.getLogger('gamelens.mvp')
     logger.setLevel(logging.INFO)
@@ -816,12 +818,21 @@ def main():
     # O painel fica oculto durante a seleção; fechar o último seletor não encerra o app.
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName('YomiLens')
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent/'assets'/'yomilens.ico')))
+    app.setWindowIcon(QIcon(str(RESOURCE_ROOT/'assets'/'yomilens.ico')))
     window = MVPWindow()
     window.closed.connect(app.quit)
-    if window.options.provider == 'ollama':
-        import threading
-        threading.Thread(target=start_local_service, daemon=True, name='iniciar-ollama').start()
+    if FROZEN or window.options.provider == 'ollama':
+        if FROZEN:
+            from .portable_ollama import start, stop
+            try:
+                start()
+                app.aboutToQuit.connect(stop)
+            except (OSError, RuntimeError) as exc:
+                QMessageBox.critical(window, 'Tradução local indisponível', str(exc))
+        else:
+            import threading
+            threading.Thread(target=start_local_service, daemon=True, name='iniciar-ollama').start()
     if window.options.ocr_language == 'japan_game':
         QTimer.singleShot(0, window.session.prepare)
     return app.exec()
+

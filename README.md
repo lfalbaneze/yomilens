@@ -2,6 +2,12 @@
 
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
+**Windows portátil — japonês/inglês → PT-BR:** o fluxo de build gera um ZIP com
+executável, OCR, Ollama independente e Qwen3 8B, para extrair e abrir sem instalar
+Python ou Ollama e sem baixar modelos durante o uso. Veja [como usar, gerar e
+validar o pacote](docs/PORTABLE-WINDOWS.md). O pacote é grande e não inclui chaves
+OpenAI; as seções seguintes também descrevem o uso pelo código-fonte.
+
 **Nesta máquina, inglês → PT-BR usa Argos direto na CPU, OCR Latinos e desempenho Equilibrado. Nenhum modelo Ollama precisa ficar carregado.** Para usar o ajuste japonês descrito abaixo, escolha Ollama local/Qwen3 8B, **Japonês — jogos / pixelado (MeikiOCR)** no OCR e **Japonês** na origem local. O [MeikiOCR](https://github.com/rtr46/meikiocr) foi treinado para texto japonês de jogos e usa ONNX na CPU, com threads limitadas pelo modo de desempenho e sem espera ativa. Nos caminhos Paddle, recortes com pixels idênticos reutilizam o reconhecimento mesmo quando o fundo muda; a detecção continua procurando texto novo.
 
 A confiança mínima padrão é 65%; a tela avisa quando o filtro esconde todos os textos. Traduções junto às bordas podem se expandir e se reposicionar dentro da seleção; se não houver espaço legível sem colisão, o aviso e a tabela continuam disponíveis. Um controle `/no_think` ou `/think` isolado no final da resposta é removido; respostas vazias, tags de raciocínio e controles no meio do texto continuam recusados. Reinicie o aplicativo para carregar as correções. Fontes pixeladas precisam ser verificadas no jogo; o modelo leve pode reconhecer menos detalhes que o pesado.
@@ -389,3 +395,4 @@ Painel e overlay usam `WDA_EXCLUDEFROMCAPTURE`. Se o Windows recusar, o overlay 
 Se o OCR/modelo falhar, execute `.\.venv\Scripts\python.exe -m gamelens.models` para ver o erro completo no terminal. O aviso `No ccache found` não impede o OCR CPU. Fontes pequenas, baixo contraste e texto vertical podem ter baixa precisão; a tradução depende da qualidade desse OCR. Erros de tradução aparecem na coluna Status e no aviso separado, sem interromper a captura.
 
 Resultados executados e limites reais: [VALIDATION.md](VALIDATION.md).
+

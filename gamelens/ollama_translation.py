@@ -6,11 +6,14 @@ import socket
 import time
 from urllib import request, error
 from .translator import TranslationError, TranslationResult, validate_response
+from .paths import FROZEN
 
 
-OLLAMA_URL = 'http://127.0.0.1:11434'
+OLLAMA_URL = 'http://127.0.0.1:11435' if FROZEN else 'http://127.0.0.1:11434'
 OLLAMA_MODEL = 'qwen3:8b'
 LOCAL_MODELS = {'qwen3:8b': 'Qwen3 8B — 5,2 GB', 'translategemma:4b': 'TranslateGemma 4B — 3,3 GB'}
+if FROZEN:
+    LOCAL_MODELS = {OLLAMA_MODEL: LOCAL_MODELS[OLLAMA_MODEL]}
 SOURCE_LANGUAGES = {
     'ja': ('Japonês', 'Japanese'), 'en': ('Inglês', 'English'),
     'es': ('Espanhol', 'Spanish'), 'fr': ('Francês', 'French'),
@@ -19,6 +22,8 @@ SOURCE_LANGUAGES = {
     'ru': ('Russo', 'Russian'), 'ar': ('Árabe', 'Arabic'),
     'pt-BR': ('Português brasileiro', 'Brazilian Portuguese'),
 }
+if FROZEN:
+    SOURCE_LANGUAGES = {key: SOURCE_LANGUAGES[key] for key in ('ja', 'en')}
 
 
 def translation_prompt(text, source, glossary=None):
@@ -75,7 +80,7 @@ class OllamaProvider:
         except (error.URLError, TimeoutError, socket.timeout) as exc:
             timeout = isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(getattr(exc, 'reason', None), (TimeoutError, socket.timeout))
             raise TranslationError('Timeout no Ollama. O modelo pode estar carregando ou sem recursos.' if timeout else
-                                   'Ollama indisponível em 127.0.0.1:11434. Inicie o Ollama local.', 'local_timeout' if timeout else 'local_connection') from None
+                                   f'Ollama indisponível em {OLLAMA_URL}. Aguarde o serviço local ou reinicie o aplicativo.', 'local_timeout' if timeout else 'local_connection') from None
         except (ValueError, TypeError):
             raise TranslationError('Ollama retornou JSON inválido.', 'local_response') from None
 
@@ -135,3 +140,4 @@ class OllamaProvider:
             if exc.kind != 'cancelled':
                 self.availability = str(exc)
             raise
+
