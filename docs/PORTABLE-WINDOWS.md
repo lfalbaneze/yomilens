@@ -2,7 +2,8 @@
 
 O pacote é uma pasta distribuída em `YomiLens-windows-x64.zip`, com executável,
 Python, DLLs, recursos Qt/PySide6, modelos OCR e o runtime independente do Ollama
-com **Qwen3 8B**. A proposta é extrair e abrir, sem instalar Python, pacotes ou
+com **Qwen3 1.7B na CPU**. Os pesos têm cerca de **1,36 GB** (aproximadamente
+1,4 GB); os runtimes de GPU foram retirados. A proposta é extrair e abrir, sem instalar Python, pacotes ou
 Ollama e sem baixar modelos no primeiro uso. A tradução local atende
 **japonês → português brasileiro** e **inglês → português brasileiro**.
 
@@ -12,11 +13,13 @@ Ollama e sem baixar modelos no primeiro uso. A tradução local atende
    de **Windows portable** e baixe o artefato **YomiLens-windows-x64**. O download
    do artefato contém o ZIP de distribuição; extraia também esse ZIP.
 2. Extraia **a pasta inteira** para um local em que sua conta possa gravar, por
-   exemplo `D:\Apps\YomiLens`. Use NTFS ou exFAT: um arquivo do modelo supera o
-   limite de 4 GB do FAT32. Não execute de dentro do ZIP nem copie apenas o `.exe`.
+   exemplo `D:\Apps\YomiLens`. Não execute de dentro do ZIP nem copie apenas o
+   `.exe`. Ao atualizar da versão 8B, use uma **pasta nova e vazia**: não reutilize
+   `_internal/`, `.local-ollama/` ou `data/` antigos, que podem conservar os pesos
+   grandes e as configurações anteriores.
 3. Abra `YomiLens.exe`. Não é necessário executar como administrador.
 4. Em **Configurações**, mantenha **Ollama local — sem API paga**, modelo **Qwen3
-   8B**, e escolha os ajustes abaixo. O destino é sempre português brasileiro.
+   1.7B**, e escolha os ajustes abaixo. O destino é sempre português brasileiro.
 
 | Texto do jogo | Idioma / grupo do OCR | Origem da tradução local |
 |---|---|---|
@@ -40,7 +43,8 @@ na máquina de desenvolvimento; não são pré-requisitos para usar o ZIP.
 Os recursos ficam em `_internal/`, os pesos de tradução e binários em
 `.local-ollama/`, e os dados graváveis em `data/`, ao lado de `YomiLens.exe`.
 Configurações, logs e diretório pessoal do serviço são próprios desta cópia.
-Para transportar suas configurações, copie a pasta inteira, incluindo `data/`.
+Para transportar esta mesma edição com suas configurações, copie a pasta inteira,
+incluindo `data/`. Para migrar de uma edição anterior, siga a extração limpa acima.
 Um ZIP novo não inclui dados pessoais do computador de build.
 
 O aplicativo inicia seu próprio processo Ollama oculto em
@@ -89,7 +93,8 @@ ONNX/MeikiOCR e usa os hooks Qt para recursos PySide6. Os caminhos distinguem
 recursos empacotados de dados graváveis; não dependem da pasta atual do terminal.
 
 Depois, `packaging/prepare_ollama.py` obtém o ZIP oficial **Ollama v0.40.8**,
-confere seu SHA256 e baixa o manifesto e os blobs de `qwen3:8b`. Cada blob é
+confere seu SHA256, inclui somente o runtime CPU e baixa o manifesto e os blobs
+de `qwen3:1.7b`. Cada blob é
 validado pelo digest declarado no manifesto. O manifesto também tem SHA256
 fixado no script: uma mudança no registro interrompe o build até revisão.
 `.local-ollama/build-info.json` registra os hashes; os pesos não são versionados no Git.
@@ -109,14 +114,30 @@ um runner Windows, executa o mesmo script e publica o ZIP como artefato por 14
 dias. A execução automática em PR depende das permissões e da configuração de
 Actions do repositório. Não há publicação automática de release.
 
-## Validação desta mudança — 22/10/2026
+## Validação — 22/10/2026
 
-Verificado em Windows 11 x64 com Python 3.12.10 na máquina de build:
+**Edição anterior com Qwen3 8B:** verificado em Windows 11 x64 com Python 3.12.10 na máquina de build:
 173 testes passaram, incluindo os 16 testes de empacotamento. O executável
 PyInstaller gerado passou no self-test com `PATH` limitado ao Windows, sem
 Python/Ollama disponíveis nele: os quatro grupos OCR carregaram e executaram
 inferência, e o Ollama incluído gerou respostas locais para japonês e inglês.
 O servidor criado pelo teste foi encerrado ao concluir. Não houve chamada paga.
+
+**Edição compacta com Qwen3 1.7B:** 180 testes passaram, incluindo 20 de
+empacotamento e três que verificam CPU em todos os modos de desempenho. O preparo
+real produziu 70.166.305 bytes de runtime CPU e 1.359.294.303 bytes de modelos,
+sem os diretórios CUDA/Vulkan ou pesos 8B. O novo executável PyInstaller foi
+gerado e passou no self-test congelado com PATH limitado ao Windows: os quatro
+grupos OCR executaram inferência e o Ollama incluído respondeu em japonês e
+inglês com `qwen3:1.7b` na CPU. O relatório confirma o modelo e o runtime; o
+servidor criado foi encerrado. Metadados do Torch, que não faz parte do pacote,
+são descartados para evitar arquivos extras e caminhos longos.
+
+Uma avaliação local de oito frases gerou respostas nos dois idiomas. Houve
+erros de sentido em japonês: `ちょっと みせてごらん` (um pedido para mostrar algo)
+virou “Vou mostrar você.”. Dois prompts mais curtos também falharam; o prompt
+original foi mantido. Essa amostra não certifica qualidade e demonstra a perda
+de precisão que acompanha a redução do modelo.
 
 A máquina de teste possui Python instalado; o teste acima verifica o pacote
 congelado e seu isolamento do PATH, não certifica uma instalação limpa do Windows.
@@ -127,14 +148,19 @@ certificados. Os limites abaixo continuam aplicáveis.
 
 - Windows 10 22H2+ ou Windows 11 x64, com desktop interativo e permissão de
   gravação na pasta extraída. Windows ARM e 32 bits não são alvos deste build.
-- Reserve, como **estimativa de planejamento ainda não medida**, 15–20 GB para
-  ZIP, extração e dados, e 30 GB ou mais no computador de build. O ZIP pode
-  ultrapassar 7 GB: Qwen3 sozinho tem cerca de 5,2 GB, além de runtimes e OCR.
-  Extração e download podem demorar; confira o tamanho real do artefato gerado.
-- Recomendação inicial, **não um mínimo certificado**: 16 GB de RAM. OCR usa CPU;
-  tradução também funciona por CPU, mas pode ser lenta e disputar recursos com o
-  jogo. GPU NVIDIA compatível depende do driver já instalado; drivers não são
-  incluídos. O runtime adicional para aceleração AMD não está incluído.
+- Reserve, como **estimativa de planejamento ainda não medida**, 6–8 GB para
+  ZIP, extração e dados. A estimativa do ZIP compacto é **cerca de 1,9 GB**, além
+  do espaço da pasta extraída; confira o tamanho final do artefato gerado.
+  Para build, mantenha a reserva conservadora de 30 GB ou mais: o preparo ainda
+  baixa e guarda o ZIP oficial completo do Ollama (cerca de 1,6 GB) antes de
+  selecionar os arquivos CPU.
+- Recomendação inicial, **não um mínimo certificado**: 8 GB de RAM. OCR e
+  tradução usam CPU e podem disputar recursos com o jogo. Esta edição não inclui
+  bibliotecas de aceleração NVIDIA, AMD ou Vulkan e não precisa de driver de GPU
+  para traduzir; não espere o desempenho do pacote anterior com GPU.
+- O modelo 1.7B tem menor capacidade que o 8B. A economia de tamanho pode reduzir
+  a qualidade: nomes, expressões e diálogos japoneses podem perder sentido.
+  A validação de frases curtas não garante equivalência linguística entre eles.
 - O executável não é assinado. Windows/antivírus podem pedir confirmação ou
   bloquear o arquivo; confirme a procedência e a execução de build do repositório
   antes de abri-lo.
@@ -158,7 +184,8 @@ um componente não transfere a propriedade dos seus arquivos.
 - [Ollama no Windows e ZIP independente](https://docs.ollama.com/windows),
   [Ollama v0.40.8](https://github.com/ollama/ollama/releases/tag/v0.40.8) e
   [licença do Ollama](https://github.com/ollama/ollama/blob/v0.40.8/LICENSE).
-- [Qwen3 8B: modelo e licença Apache 2.0](https://huggingface.co/Qwen/Qwen3-8B).
+- [Qwen3 1.7B: modelo e licença Apache 2.0](https://huggingface.co/Qwen/Qwen3-1.7B)
+  e [pesos quantizados distribuídos pelo Ollama](https://ollama.com/library/qwen3:1.7b).
 - [PyInstaller: caminhos em execução](https://pyinstaller.org/en/stable/runtime-information.html)
   e [hooks para módulos, dados e DLLs](https://pyinstaller.org/en/stable/hooks.html).
 - [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR),

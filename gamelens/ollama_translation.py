@@ -10,10 +10,10 @@ from .paths import FROZEN
 
 
 OLLAMA_URL = 'http://127.0.0.1:11435' if FROZEN else 'http://127.0.0.1:11434'
-OLLAMA_MODEL = 'qwen3:8b'
+OLLAMA_MODEL = 'qwen3:1.7b' if FROZEN else 'qwen3:8b'
 LOCAL_MODELS = {'qwen3:8b': 'Qwen3 8B — 5,2 GB', 'translategemma:4b': 'TranslateGemma 4B — 3,3 GB'}
 if FROZEN:
-    LOCAL_MODELS = {OLLAMA_MODEL: LOCAL_MODELS[OLLAMA_MODEL]}
+    LOCAL_MODELS = {OLLAMA_MODEL: 'Qwen3 1.7B — compacto, CPU — 1,4 GB'}
 SOURCE_LANGUAGES = {
     'ja': ('Japonês', 'Japanese'), 'en': ('Inglês', 'English'),
     'es': ('Espanhol', 'Spanish'), 'fr': ('Francês', 'French'),
@@ -93,6 +93,8 @@ class OllamaProvider:
         if settings.resource_mode != 'normal':
             # ponytail: limite de camadas, não de VRAM; ajustar após medir no jogo.
             options.update(num_gpu=8 if settings.resource_mode == 'balanced' else 0, num_thread=2)
+        if FROZEN:
+            options['num_gpu'] = 0
         usage, translations = {}, {}
         try:
             check()

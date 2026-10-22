@@ -29,6 +29,8 @@ a = Analysis([str(root / 'packaging' / 'launcher.py')], pathex=[str(root)],
              module_collection_mode={'paddle': 'py', 'paddlex': 'py', 'paddleocr': 'py'})
 # Qt usa a ABI ICU do Windows; uma ICU de outro programa no PATH quebra essa ABI.
 a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.casefold() not in ('icuuc.dll', 'icudt78.dll')]
+# Hooks opcionais coletam metadados do Torch mesmo quando seu runtime está excluído.
+a.datas = [entry for entry in a.datas if not Path(entry[0]).parts[0].casefold().startswith('torch-')]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='YomiLens',
           console=False, debug=False, upx=False, icon=str(root / 'assets' / 'yomilens.ico'))

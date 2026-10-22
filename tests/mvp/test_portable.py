@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -90,7 +91,7 @@ def ollama(tmp_path, monkeypatch):
     binary = local / 'bin' / 'ollama.exe'
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b'fake-executable')
-    manifest = local / 'models' / 'manifests' / 'registry.ollama.ai' / 'library' / 'qwen3' / '8b'
+    manifest = local / 'models' / 'manifests' / 'registry.ollama.ai' / 'library' / 'qwen3' / '1.7b'
     manifest.parent.mkdir(parents=True)
     manifest.write_text('{}', encoding='utf-8')
     data = tmp_path / 'data'
@@ -238,3 +239,114 @@ def test_bad_download_never_replaces_existing_package(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match='SHA256 incorreto'):
         downloader.download('https://example.invalid/ollama.zip', target, '0' * 64)
     assert target.read_bytes() == b'previous-package'
+
+
+@pytest.fixture
+def compact_preparer(tmp_path_factory, monkeypatch):
+    # Digests têm 71 caracteres; uma raiz curta também testa Windows sem long paths.
+    tmp_path = tmp_path_factory.mktemp('compact')
+    preparer = load_file('packaging/prepare_ollama.py')
+    monkeypatch.setattr(preparer, 'ROOT', tmp_path)
+    archive = tmp_path / 'build' / 'ollama-windows-amd64.zip'
+    archive.parent.mkdir()
+    cpu_files = ('ollama.exe', 'lib/ollama/llama-server.exe', 'lib/ollama/ggml-base.dll',
+                 'lib/ollama/ggml-cpu-x64.dll', 'lib/ollama/libc++.dll', 'lib/ollama/LLAMA_CPP_LICENSE')
+    with zipfile.ZipFile(archive, 'w') as package:
+        for name in ('cuda_v12', 'cuda_v13', 'vulkan'):
+            package.writestr(f'lib/ollama/{name}/', b'')
+        for name in (*cpu_files, 'lib/ollama/cuda_v12/ggml-cuda.dll',
+                     'lib/ollama/cuda_v13/cublas.dll', 'lib/ollama/vulkan/ggml-vulkan.dll'):
+            package.writestr(name, b'runtime-fixture')
+    monkeypatch.setattr(preparer, 'RUNTIME_SHA256', preparer.digest(archive))
+    payloads = {}
+    layers = []
+    for media_type, payload in (('config', b'config-fixture'), ('model', b'compact-weights'),
+                                ('license', b'model-license-fixture')):
+        value = 'sha256:' + hashlib.sha256(payload).hexdigest()
+        layers.append({'mediaType': media_type, 'digest': value, 'size': len(payload)})
+        payloads[preparer.REGISTRY + '/blobs/' + value] = payload
+    manifest_bytes = json.dumps({'config': layers[0], 'layers': layers[1:]}).encode()
+    monkeypatch.setattr(preparer, 'MODEL_MANIFEST_SHA256', hashlib.sha256(manifest_bytes).hexdigest())
+    payloads[preparer.REGISTRY + '/manifests/1.7b'] = manifest_bytes
+    license_url = f'https://raw.githubusercontent.com/ollama/ollama/{preparer.VERSION}/LICENSE'
+    payloads[license_url] = b'ollama-license-fixture'
+    request = Mock(side_effect=lambda url, **kwargs: io.BytesIO(payloads[url]))
+    monkeypatch.setattr(preparer, 'urlopen', request)
+    destination = tmp_path / 'dist' / 'YomiLens' / '.local-ollama'
+    old_blob = destination / 'models' / 'blobs' / 'old-8b-model'
+    old_gpu = destination / 'bin' / 'lib' / 'ollama' / 'cuda_v12' / 'stale.dll'
+    for path in (old_blob, old_gpu):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'old-payload')
+    user_data = destination.parent / 'data' / 'mvp-settings.json'
+    user_data.parent.mkdir()
+    user_data.write_bytes(b'personal-settings')
+    return SimpleNamespace(module=preparer, root=tmp_path, archive=archive, cpu_files=cpu_files,
+                           destination=destination, user_data=user_data, old_blob=old_blob,
+                           old_gpu=old_gpu, payloads=payloads, request=request,
+                           manifest=manifest_bytes, license_url=license_url, layers=layers)
+
+
+def test_prepare_compact_ollama_extracts_cpu_only_and_removes_old_model(compact_preparer):
+    state = compact_preparer
+    state.module.main()
+    binary_dir = state.destination / 'bin'
+    assert {p.relative_to(binary_dir).as_posix() for p in binary_dir.rglob('*') if p.is_file()} == set(state.cpu_files)
+    assert not any(p.is_dir() for p in (binary_dir / 'lib/ollama').iterdir())
+    assert not state.old_blob.exists() and not state.old_gpu.exists()
+    assert state.user_data.read_bytes() == b'personal-settings'
+    manifest = state.destination / 'models/manifests/registry.ollama.ai/library/qwen3/1.7b'
+    assert manifest.read_bytes() == state.manifest
+    expected_blobs = {layer['digest'].replace(':', '-') for layer in state.layers}
+    assert {p.name for p in (state.destination / 'models/blobs').iterdir()} == expected_blobs
+    info = json.loads((state.destination / 'build-info.json').read_text())
+    assert info['model'] == 'qwen3:1.7b' and info['runtime'] == 'cpu'
+    assert (state.destination / 'licenses/OLLAMA-LICENSE.txt').read_bytes() == b'ollama-license-fixture'
+    state.request.reset_mock()
+    state.module.main()
+    assert state.request.call_count == 2  # Manifest and license; verified model blobs are cached.
+
+
+def test_compact_prepare_rejects_corrupt_model_before_removing_old_bundle(compact_preparer):
+    state = compact_preparer
+    layer = state.layers[1]
+    state.payloads[state.module.REGISTRY + '/blobs/' + layer['digest']] = b'tampered-model'
+    with pytest.raises(RuntimeError, match='SHA256 incorreto'):
+        state.module.main()
+    assert state.old_blob.read_bytes() == state.old_gpu.read_bytes() == b'old-payload'
+    assert state.user_data.read_bytes() == b'personal-settings'
+
+
+def test_compact_prepare_validates_zip_paths_even_for_excluded_gpu_files(compact_preparer, monkeypatch):
+    state = compact_preparer
+    with zipfile.ZipFile(state.archive, 'a') as package:
+        package.writestr('lib/ollama/cuda_v12/../../../../outside.dll', b'invalid')
+    monkeypatch.setattr(state.module, 'RUNTIME_SHA256', state.module.digest(state.archive))
+    with pytest.raises(ValueError, match='Caminho inválido'):
+        state.module.main()
+    state.request.assert_not_called()
+    assert state.old_blob.is_file() and state.old_gpu.is_file()
+
+
+def test_compact_prepare_rechecks_cleanup_target_after_downloads(compact_preparer, monkeypatch):
+    state = compact_preparer
+    original_resolve = Path.resolve
+    redirected = False
+
+    def resolve(path, *args, **kwargs):
+        if redirected and path == state.destination:
+            return state.root / 'outside'
+        return original_resolve(path, *args, **kwargs)
+
+    def fetch(url, **kwargs):
+        nonlocal redirected
+        if url == state.license_url:
+            redirected = True
+        return io.BytesIO(state.payloads[url])
+
+    monkeypatch.setattr(Path, 'resolve', resolve)
+    state.request.side_effect = fetch
+    with pytest.raises(ValueError, match='fora do destino'):
+        state.module.main()
+    assert state.old_blob.is_file() and state.old_gpu.is_file()
+    assert state.user_data.read_bytes() == b'personal-settings'
