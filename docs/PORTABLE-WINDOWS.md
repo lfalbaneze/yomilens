@@ -90,11 +90,11 @@ recursos empacotados de dados graváveis; não dependem da pasta atual do termin
 
 Depois, `packaging/prepare_ollama.py` obtém o ZIP oficial **Ollama v0.40.8**,
 confere seu SHA256 e baixa o manifesto e os blobs de `qwen3:8b`. Cada blob é
-validado pelo digest declarado no manifesto. O identificador `qwen3:8b` pode
-mudar no registro: o SHA256 do manifesto usado fica em
-`.local-ollama/build-info.json`; os pesos não são versionados no Git.
+validado pelo digest declarado no manifesto. O manifesto também tem SHA256
+fixado no script: uma mudança no registro interrompe o build até revisão.
+`.local-ollama/build-info.json` registra os hashes; os pesos não são versionados no Git.
 
-Antes de criar o ZIP64, o script executa `YomiLens.exe --self-test` em Qt
+Antes de criar o ZIP64, o script executa `YomiLens.exe --self-test portable-check.json` em Qt
 offscreen, bloqueando conexões de rede durante o OCR. Também inicia o Ollama
 incluído e pede duas traduções reais, em japonês e inglês, usando CPU; a checagem
 exige respostas não vazias, sem certificar sua qualidade. O relatório

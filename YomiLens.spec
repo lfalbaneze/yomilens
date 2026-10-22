@@ -11,13 +11,16 @@ datas = [(str(models), 'models'), (str(root / 'assets'), 'assets'),
          (str(root / 'iniciar-ollama-local.ps1'), '.')]
 binaries, hiddenimports = [], []
 for package in ('paddle', 'paddleocr', 'paddlex', 'onnxruntime', 'meikiocr'):
-    package_data, package_binaries, package_imports = collect_all(package, include_py_files=True)
+    package_data, package_binaries, package_imports = collect_all(
+        package, include_py_files=True, exclude_datas=['**/include/**', '**/*.h', '**/*.hpp', '**/*.cuh'])
     datas += package_data
     binaries += package_binaries
     hiddenimports += package_imports
-# PaddleX checks installed distribution versions even when imports succeed.
-for distribution in ('paddlepaddle', 'paddleocr', 'paddlex', 'meikiocr'):
-    datas += copy_metadata(distribution, recursive=True)
+# Meiki reutiliza cv2 do contrib; sua dependência declarada headless não é instalada.
+for requirement_file in ('requirements.txt', 'requirements-ocr-games.txt'):
+    for line in (root / requirement_file).read_text(encoding='utf-8').splitlines():
+        if '==' in line and not line.startswith('#') and not line.startswith('argostranslate=='):
+            datas += copy_metadata(line.split('==')[0])
 
 a = Analysis([str(root / 'packaging' / 'launcher.py')], pathex=[str(root)],
              binaries=binaries, datas=datas, hiddenimports=hiddenimports,
