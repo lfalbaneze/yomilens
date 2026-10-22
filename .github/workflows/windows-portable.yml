@@ -12,6 +12,9 @@ on:
       - '.github/workflows/windows-portable.yml'
 permissions:
   contents: read
+concurrency:
+  group: windows-portable-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   portable:
     runs-on: windows-2022

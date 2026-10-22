@@ -18,7 +18,7 @@ def main():
     from gamelens.ocr import OCR_LANGUAGES, PORTABLE_OCR_LANGUAGES, game_model_paths
     from paddlex.inference.utils.official_models import official_models
     destination = ROOT / 'build' / 'portable-models'
-    if not destination.resolve().is_relative_to((ROOT / 'build').resolve()):
+    if not destination.resolve().is_relative_to(ROOT / 'build'):
         raise ValueError('Pasta de modelos fora do build.')
     if destination.exists():
         shutil.rmtree(destination)

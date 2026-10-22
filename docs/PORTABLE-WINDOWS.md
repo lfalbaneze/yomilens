@@ -109,6 +109,20 @@ um runner Windows, executa o mesmo script e publica o ZIP como artefato por 14
 dias. A execução automática em PR depende das permissões e da configuração de
 Actions do repositório. Não há publicação automática de release.
 
+## Validação desta mudança — 22/10/2026
+
+Verificado em Windows 11 x64 com Python 3.12.10 na máquina de build:
+173 testes passaram, incluindo os 16 testes de empacotamento. O executável
+PyInstaller gerado passou no self-test com `PATH` limitado ao Windows, sem
+Python/Ollama disponíveis nele: os quatro grupos OCR carregaram e executaram
+inferência, e o Ollama incluído gerou respostas locais para japonês e inglês.
+O servidor criado pelo teste foi encerrado ao concluir. Não houve chamada paga.
+
+A máquina de teste possui Python instalado; o teste acima verifica o pacote
+congelado e seu isolamento do PATH, não certifica uma instalação limpa do Windows.
+Captura em jogos, desempenho em outros PCs e qualidade de tradução não foram
+certificados. Os limites abaixo continuam aplicáveis.
+
 ## Requisitos e limites
 
 - Windows 10 22H2+ ou Windows 11 x64, com desktop interativo e permissão de

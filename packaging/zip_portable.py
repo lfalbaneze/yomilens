@@ -7,8 +7,9 @@ def package(folder, output):
     with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1,
                          allowZip64=True) as archive:
         for path in sorted(folder.rglob('*')):
-            personal = (path.relative_to(folder).parts[0] == 'data' or path.name.startswith('.env')
-                        or path.name.startswith('mvp-settings.') or path.suffix == '.log')
+            name = path.name.casefold()
+            personal = (path.relative_to(folder).parts[0].casefold() == 'data' or name.startswith('.env')
+                        or name.startswith('mvp-settings.') or name.endswith('.log'))
             if path.is_file() and not personal:
                 archive.write(path, path.relative_to(folder.parent))
 

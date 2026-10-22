@@ -186,7 +186,7 @@ def test_archive_contains_models_but_excludes_personal_data(tmp_path):
                '.local-ollama/bin/ollama.exe', '.local-ollama/models/blobs/sha256-test')
     private = ('data/mvp-settings.json', 'data/ollama.log', 'data/ollama-home/id_ed25519',
                '.env', '.env.local', 'mvp-settings.json', 'mvp-settings.tmp',
-               '.local-ollama/runtime.log', '_internal/.env')
+               '.local-ollama/runtime.log', '_internal/.env', '.ENV.RUNTIME', '.local-ollama/UPPER.LOG')
     for relative in (*bundled, *private):
         path = folder / relative
         path.parent.mkdir(parents=True, exist_ok=True)
