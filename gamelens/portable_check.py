@@ -1,4 +1,4 @@
-"""Smoke test do executável, sem captura de tela, serviço de tradução ou rede."""
+"""Smoke test do executável, sem captura de tela, API paga ou rede externa."""
 import json
 from pathlib import Path
 import tempfile
@@ -40,14 +40,16 @@ def run(output):
         report['ok'] = True
         if FROZEN:
             from .portable_ollama import start, stop
-            from .ollama_translation import OllamaProvider, translation_prompt
+            from .ollama_translation import OLLAMA_MODEL, OllamaProvider, translation_prompt
+            report['translation_model'] = OLLAMA_MODEL
+            report['translation_runtime'] = 'cpu'
             provider = OllamaProvider()
             try:
                 process = start()
                 deadline = time.monotonic() + 60
                 while True:
                     try:
-                        provider.post('/api/show', {'model': 'qwen3:8b'})
+                        provider.post('/api/show', {'model': OLLAMA_MODEL})
                         break
                     except Exception:
                         if process.poll() is not None or time.monotonic() >= deadline:
@@ -56,7 +58,7 @@ def run(output):
                 report['translation_sources'] = []
                 for source, text in (('ja', 'こんにちは'), ('en', 'Hello')):
                     reply = provider.post('/api/chat', {
-                        'model': 'qwen3:8b', 'stream': False, 'think': False,
+                        'model': OLLAMA_MODEL, 'stream': False, 'think': False,
                         'messages': [{'role': 'user', 'content': translation_prompt(text, source)}],
                         'options': {'num_gpu': 0, 'num_ctx': 1024, 'num_predict': 32, 'num_thread': 2},
                         'keep_alive': 0})

@@ -24,6 +24,20 @@ def reply(text='TESTE: Olá, viajante.'):
                 prompt_eval_count=100, eval_count=10)
 
 
+@pytest.mark.parametrize('mode', ['normal', 'balanced', 'video'])
+def test_portable_translation_always_uses_cpu(monkeypatch, mode):
+    from gamelens import ollama_translation
+    monkeypatch.setattr(ollama_translation, 'FROZEN', True)
+    provider = OllamaProvider()
+    requests = []
+    def transport(endpoint, payload):
+        requests.append(payload)
+        return INFO if endpoint == '/api/show' else reply()
+    monkeypatch.setattr(provider, 'post', transport)
+    provider.translate((job(),), MVPOptions(resource_mode=mode), threading.Event(), lambda: True)
+    assert requests[-1]['options']['num_gpu'] == 0
+
+
 def job(text='こんにちは', block='a'):
     return Job('session', block, 1, text, (), 'selected')
 
@@ -354,3 +368,4 @@ def test_dialogue_glossary_only_sends_present_terms_and_keeps_full_sentence(monk
     english = translation_prompt('Keep an eye on him.', 'en', MVPOptions().glossary)
     assert 'English (en)' in english and 'Brazilian Portuguese' in english
     assert '先生' not in english and 'Medarot' not in english
+

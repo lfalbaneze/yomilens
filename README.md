@@ -3,10 +3,11 @@
 YomiLens combina a ideia de leitura (*yomi*) com uma lente sobre o texto do jogo.
 
 **Windows portátil — japonês/inglês → PT-BR:** o fluxo de build gera um ZIP com
-executável, OCR, Ollama independente e Qwen3 8B, para extrair e abrir sem instalar
-Python ou Ollama e sem baixar modelos durante o uso. Veja [como usar, gerar e
-validar o pacote](docs/PORTABLE-WINDOWS.md). O pacote é grande e não inclui chaves
-OpenAI; as seções seguintes também descrevem o uso pelo código-fonte.
+executável, OCR, Ollama independente e Qwen3 1.7B na CPU, para extrair e abrir sem
+instalar Python ou Ollama e sem baixar modelos durante o uso. ZIP estimado em
+1,9 GB, ainda em validação; o modelo menor pode perder qualidade frente ao 8B.
+Veja [uso, build e limites](docs/PORTABLE-WINDOWS.md). Nenhuma chave OpenAI é
+incluída; as seções seguintes também descrevem o uso pelo código-fonte.
 
 **Nesta máquina, inglês → PT-BR usa Argos direto na CPU, OCR Latinos e desempenho Equilibrado. Nenhum modelo Ollama precisa ficar carregado.** Para usar o ajuste japonês descrito abaixo, escolha Ollama local/Qwen3 8B, **Japonês — jogos / pixelado (MeikiOCR)** no OCR e **Japonês** na origem local. O [MeikiOCR](https://github.com/rtr46/meikiocr) foi treinado para texto japonês de jogos e usa ONNX na CPU, com threads limitadas pelo modo de desempenho e sem espera ativa. Nos caminhos Paddle, recortes com pixels idênticos reutilizam o reconhecimento mesmo quando o fundo muda; a detecção continua procurando texto novo.
 

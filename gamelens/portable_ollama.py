@@ -19,7 +19,7 @@ def start():
         return _process
     root = Path(sys.executable).resolve().parent / '.local-ollama'
     executable = root / 'bin' / 'ollama.exe'
-    manifest = root / 'models' / 'manifests' / 'registry.ollama.ai' / 'library' / 'qwen3' / '8b'
+    manifest = root / 'models' / 'manifests' / 'registry.ollama.ai' / 'library' / 'qwen3' / '1.7b'
     if not executable.is_file() or not manifest.is_file():
         raise FileNotFoundError('Ollama/modelo ausente. Extraia novamente o ZIP completo do YomiLens.')
     with socket.socket() as port:
